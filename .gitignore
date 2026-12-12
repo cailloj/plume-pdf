@@ -1,0 +1,3 @@
+/target
+# L’exécutable se recompile ; il n’a pas sa place dans l’historique.
+*.exe

@@ -1,0 +1,27 @@
+[package]
+name = "lecteur-pdf"
+version = "0.1.0"
+edition = "2024"
+description = "Lecteur PDF léger avec signature et annotations"
+
+[dependencies]
+# Rendu et écriture des PDF
+hayro = "0.10"
+lopdf = { version = "0.48", default-features = false }
+# Interface
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "clipboard"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# Contours des polices, images de signature, date du jour
+ttf-parser = "0.25"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[build-dependencies]
+# Icône de l'exécutable
+winresource = "0.1"
+
+# Exécutable compact ; « thin » compile aussi sur une machine de 8 Go.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
