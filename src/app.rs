@@ -5,6 +5,7 @@ use crate::document::{Document, OpenError};
 use crate::export;
 use crate::history::History;
 use crate::signature::{BLACK, BLUE, Dialog, Outcome, Signature};
+use crate::text::{self, Box2, Match};
 use chrono::{Datelike, Local};
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Id, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Sense,
@@ -93,6 +94,28 @@ struct Printing {
     message: Option<(String, bool)>,
 }
 
+/// Barre de recherche et ses résultats.
+#[derive(Default)]
+struct Search {
+    open: bool,
+    query: String,
+    focus: bool,
+    matches: Vec<Match>,
+    current: usize,
+    /// Recherche et nombre de pages lues lors du dernier calcul.
+    computed: Option<(String, usize)>,
+    /// Aller au premier résultat dès qu'il est trouvé.
+    jump: bool,
+}
+
+/// Texte sélectionné à la souris, sur une page.
+#[derive(Clone, Copy)]
+struct Selection {
+    page: usize,
+    anchor: usize,
+    head: usize,
+}
+
 struct ItemTexture {
     item: Item,
     scale: f32,
@@ -130,6 +153,9 @@ pub struct App {
     page_input: String,
     page_textures: HashMap<usize, (f32, TextureHandle)>,
     item_textures: HashMap<u64, ItemTexture>,
+    text: Option<text::Index>,
+    search: Search,
+    selection: Option<Selection>,
 }
 
 impl App {
@@ -167,6 +193,9 @@ impl App {
             page_input: String::new(),
             page_textures: HashMap::new(),
             item_textures: HashMap::new(),
+            text: None,
+            search: Search::default(),
+            selection: None,
         };
         if let Some(file) = file {
             app.open(&cc.egui_ctx, file, "");
@@ -215,6 +244,16 @@ impl App {
                 self.fit_width = true;
                 self.scroll_to = Some(Vec2::ZERO);
                 self.page_textures.clear();
+                self.selection = None;
+                self.search.matches.clear();
+                self.search.computed = None;
+                self.search.jump = true;
+                // Le texte est lu en arrière-plan, pour la recherche et la sélection.
+                self.text = self.doc.as_ref().and_then(|doc| {
+                    let pdf = crate::document::load(doc.bytes.clone(), &doc.password).ok()?;
+                    let repaint = ctx.clone();
+                    Some(text::Index::spawn(pdf, move || repaint.request_repaint()))
+                });
                 self.item_textures.clear();
             }
             Err(OpenError::Password) => {
@@ -442,6 +481,221 @@ impl App {
         }
     }
 
+    // --- Texte : recherche et copie -----------------------------------------
+
+    fn page_text(&self, page: usize) -> Option<Arc<text::PageText>> {
+        self.text.as_ref()?.page(page)
+    }
+
+    fn open_search(&mut self) {
+        // Un court passage sélectionné devient la recherche.
+        if let Some(sel) = self.selection
+            && let Some(text) = self.page_text(sel.page)
+        {
+            let selected = text.slice(sel.anchor, sel.head);
+            if !selected.contains('\n') && selected.chars().count() <= 80 {
+                self.search.query = selected.trim().to_owned();
+            }
+        }
+        self.search.open = true;
+        self.search.focus = true;
+        self.search.jump = true;
+        self.search.computed = None;
+    }
+
+    fn close_search(&mut self) {
+        self.search.open = false;
+        self.search.matches.clear();
+        self.search.computed = None;
+    }
+
+    /// Recalcule les résultats quand la recherche change ou que d'autres pages ont été lues.
+    fn update_search(&mut self) {
+        if !self.search.open {
+            return;
+        }
+        let Some(index) = &self.text else { return };
+        let key = (self.search.query.clone(), index.ready());
+        if self.search.computed.as_ref() == Some(&key) {
+            return;
+        }
+        if self.search.computed.as_ref().map(|c| &c.0) != Some(&key.0) {
+            self.search.jump = true;
+        }
+        self.search.matches = text::find(&index.snapshot(), &self.search.query);
+        self.search.computed = Some(key);
+        if self.search.jump && !self.search.matches.is_empty() {
+            // Premier résultat à partir de la page affichée.
+            let page = self.current_page();
+            self.search.current = self
+                .search
+                .matches
+                .iter()
+                .position(|m| m.page >= page)
+                .unwrap_or(0);
+            self.search.jump = false;
+            self.reveal_match();
+        }
+        self.search.current = self
+            .search
+            .current
+            .min(self.search.matches.len().saturating_sub(1));
+    }
+
+    fn next_match(&mut self, backwards: bool) {
+        let count = self.search.matches.len();
+        if count == 0 {
+            return;
+        }
+        self.search.current = if backwards {
+            (self.search.current + count - 1) % count
+        } else {
+            (self.search.current + 1) % count
+        };
+        self.reveal_match();
+    }
+
+    fn reveal_match(&mut self) {
+        let Some(found) = self.search.matches.get(self.search.current).cloned() else {
+            return;
+        };
+        if let Some(first) = self
+            .page_text(found.page)
+            .and_then(|text| text.highlight(found.start, found.end).first().copied())
+        {
+            self.reveal(found.page, first);
+        }
+    }
+
+    /// Fait défiler jusqu'à la zone de la page, si elle n'est pas déjà visible.
+    fn reveal(&mut self, page: usize, b: Box2) {
+        let Some(doc) = &self.doc else { return };
+        let tops = self.page_tops();
+        let (Some(top), Some(info)) = (tops.get(page), doc.pages.get(page)) else {
+            return;
+        };
+        let widest = doc.pages.iter().map(|p| p.width).fold(1.0, f32::max);
+        let width = (widest * self.zoom + 2.0 * GAP).max(self.view.width());
+        let left = ((width - info.width * self.zoom) / 2.0).round();
+        let target = Rect::from_min_max(
+            Pos2::new(left + b[0] * self.zoom, top + b[1] * self.zoom),
+            Pos2::new(left + b[2] * self.zoom, top + b[3] * self.zoom),
+        );
+        let visible = Rect::from_min_size(self.offset.to_pos2(), self.view.size());
+        if !visible.contains_rect(target) {
+            let x = if target.left() < visible.left() || target.right() > visible.right() {
+                target.left() - self.view.width() * 0.3
+            } else {
+                self.offset.x
+            };
+            let y = target.top() - self.view.height() * 0.3;
+            self.scroll_to = Some(Vec2::new(x, y).max(Vec2::ZERO));
+        }
+    }
+
+    fn copy_page_text(&mut self, ctx: &egui::Context) {
+        let page = self.current_page();
+        match self.page_text(page) {
+            None => self.info("Lecture du texte en cours, réessayez dans un instant."),
+            Some(text) if text.chars.iter().all(|c| c.is_whitespace()) => self.info(format!(
+                "La page {} ne contient pas de texte (image numérisée ?).",
+                page + 1
+            )),
+            Some(text) => {
+                ctx.copy_text(text.text());
+                self.info(format!("Texte de la page {} copié.", page + 1));
+            }
+        }
+    }
+
+    fn copy_selection(&mut self, ctx: &egui::Context) -> bool {
+        let Some(sel) = self.selection else {
+            return false;
+        };
+        let Some(text) = self.page_text(sel.page) else {
+            return false;
+        };
+        ctx.copy_text(text.slice(sel.anchor, sel.head));
+        self.info("Texte copié.");
+        true
+    }
+
+    fn search_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            ui.set_min_height(PROPERTIES_HEIGHT);
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.search.query)
+                    .desired_width(240.0)
+                    .hint_text("Rechercher dans le document"),
+            );
+            if std::mem::take(&mut self.search.focus) {
+                field.request_focus();
+            }
+            if field.lost_focus() {
+                if ui.input(|i| i.key_pressed(Key::Escape)) {
+                    self.close_search();
+                    return;
+                }
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    let backwards = ui.input(|i| i.modifiers.shift);
+                    self.next_match(backwards);
+                    field.request_focus();
+                }
+            }
+            let any = !self.search.matches.is_empty();
+            let previous = ui.add_enabled(any, egui::Button::new("   "));
+            paint_icon(ui, &previous, Icon::Up);
+            if previous
+                .on_hover_text("Résultat précédent (Maj+Entrée)")
+                .clicked()
+            {
+                self.next_match(true);
+            }
+            let next = ui.add_enabled(any, egui::Button::new("   "));
+            paint_icon(ui, &next, Icon::Down);
+            if next
+                .on_hover_text("Résultat suivant (Entrée, F3)")
+                .clicked()
+            {
+                self.next_match(false);
+            }
+            let (ready, total) = self.text.as_ref().map_or((0, 0), |index| {
+                (
+                    index.ready(),
+                    self.doc.as_ref().map_or(0, |d| d.pages.len()),
+                )
+            });
+            if self.search.query.trim().is_empty() {
+                ui.weak("Sans tenir compte des majuscules ni des accents");
+            } else if any {
+                ui.label(format!(
+                    "{} sur {}",
+                    self.search.current + 1,
+                    self.search.matches.len()
+                ));
+            } else if ready < total {
+                ui.weak(format!("Lecture du texte… {ready} / {total} pages"));
+            } else {
+                ui.colored_label(ui.visuals().error_fg_color, "Aucun résultat");
+            }
+            if ready < total && any {
+                ui.weak(format!("(lecture : {ready} / {total} pages)"));
+            }
+            ui.separator();
+            if ui
+                .button("Copier le texte de la page")
+                .on_hover_text("Tout le texte de la page affichée")
+                .clicked()
+            {
+                self.copy_page_text(&ctx);
+            }
+            if ui.button("×").on_hover_text("Fermer (Échap)").clicked() {
+                self.close_search();
+            }
+        });
+    }
+
     // --- Navigation ---------------------------------------------------------
 
     /// Ordonnée du haut de chaque page dans le contenu défilant.
@@ -520,6 +774,15 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::Num0) {
             self.fit_width = true;
         }
+        if pressed(Modifiers::COMMAND, Key::F) {
+            self.open_search();
+        }
+        if pressed(Modifiers::SHIFT, Key::F3) {
+            self.next_match(true);
+        }
+        if pressed(Modifiers::NONE, Key::F3) {
+            self.next_match(false);
+        }
         // Le reste ne doit pas gêner la saisie de texte.
         if ctx.egui_wants_keyboard_input() {
             return;
@@ -530,9 +793,17 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::Y) {
             self.step(false);
         }
+        // Ctrl+C arrive sous forme d'événement « copier », pas de touche.
+        if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
+            self.copy_selection(ctx);
+        }
         if pressed(Modifiers::NONE, Key::Escape) {
+            if self.tool == Tool::Select && self.selected.is_none() && self.selection.is_none() {
+                self.close_search();
+            }
             self.tool = Tool::Select;
             self.selected = None;
+            self.selection = None;
         }
         if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::NONE, Key::Backspace) {
             self.delete_selected();
@@ -664,6 +935,16 @@ impl App {
             }
             ui.separator();
 
+            let search = ui.selectable_label(self.search.open, "    ");
+            paint_icon(ui, &search, Icon::Search);
+            if search.on_hover_text("Rechercher (Ctrl+F)").clicked() {
+                if self.search.open {
+                    self.close_search();
+                } else {
+                    self.open_search();
+                }
+            }
+            ui.separator();
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.page_input)
                     .desired_width(34.0)
@@ -850,12 +1131,53 @@ impl App {
                 if let Some((_, texture)) = self.page_textures.get(&page) {
                     painter.image(texture.id(), rect, UV, Color32::WHITE);
                 }
+                self.paint_highlights(ui, page, rect);
                 let size = [doc.pages[page].width, doc.pages[page].height];
                 self.page_items(ui, page, rect, size, scale);
             }
         });
         self.offset = output.state.clamped_offset();
         self.doc = Some(doc);
+    }
+
+    /// Résultats de recherche et texte sélectionné.
+    fn paint_highlights(&self, ui: &egui::Ui, page: usize, rect: Rect) {
+        let selection = self.selection.filter(|s| s.page == page);
+        let has_match = self.search.matches.iter().any(|m| m.page == page);
+        if selection.is_none() && !has_match {
+            return;
+        }
+        let Some(text) = self.page_text(page) else {
+            return;
+        };
+        let zoom = self.zoom;
+        let paint = |a: usize, b: usize, color: Color32| {
+            for b in text.highlight(a, b) {
+                let area = Rect::from_min_max(
+                    rect.min + Vec2::new(b[0], b[1]) * zoom,
+                    rect.min + Vec2::new(b[2], b[3]) * zoom,
+                );
+                ui.painter().rect_filled(area, 1.0, color);
+            }
+        };
+        for (i, found) in self.search.matches.iter().enumerate() {
+            if found.page == page {
+                let current = i == self.search.current;
+                let color = if current {
+                    Color32::from_rgba_unmultiplied(255, 120, 0, 110)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 215, 0, 90)
+                };
+                paint(found.start, found.end, color);
+            }
+        }
+        if let Some(sel) = selection {
+            paint(
+                sel.anchor,
+                sel.head,
+                Color32::from_rgba_unmultiplied(40, 120, 230, 70),
+            );
+        }
     }
 
     /// Dessine les éléments d'une page et gère les gestes de la souris.
@@ -867,10 +1189,42 @@ impl App {
         size: [f32; 2],
         scale: f32,
     ) {
-        let background = ui.interact(rect, Id::unique(("page", page)), Sense::click());
+        let background = ui.interact(rect, Id::unique(("page", page)), Sense::click_and_drag());
         let placing = self.tool != Tool::Select;
         if background.clicked() && !placing {
             self.selected = None;
+            self.selection = None;
+        }
+        // Sélection du texte en glissant sur la page.
+        if !placing && let Some(text) = self.page_text(page) {
+            let at = |p: Pos2| {
+                let p = (p - rect.min) / self.zoom;
+                (p.x, p.y)
+            };
+            if let Some((x, y)) = background.hover_pos().map(at)
+                && text.hit(x, y, true).is_some()
+            {
+                ui.ctx().set_cursor_icon(CursorIcon::Text);
+            }
+            if background.drag_started()
+                && let Some((x, y)) = ui.input(|i| i.pointer.press_origin()).map(at)
+                && let Some(index) = text.hit(x, y, false)
+            {
+                ui.ctx().memory_mut(|memory| memory.stop_text_input());
+                self.selected = None;
+                self.selection = Some(Selection {
+                    page,
+                    anchor: index,
+                    head: index,
+                });
+            }
+            if background.dragged()
+                && let Some((x, y)) = background.interact_pointer_pos().map(at)
+                && let Some(sel) = self.selection.as_mut().filter(|s| s.page == page)
+                && let Some(index) = text.hit(x, y, false)
+            {
+                sel.head = index;
+            }
         }
 
         for index in 0..self.items.len() {
@@ -1123,6 +1477,7 @@ impl eframe::App for App {
             self.request_open(&ctx, Some(path));
         }
         self.shortcuts(&ctx);
+        self.update_search();
         // Un texte abandonné sans rien saisir disparaît.
         let selected = self.selected;
         self.items
@@ -1135,6 +1490,10 @@ impl eframe::App for App {
         egui::Panel::top("outils").show(ui, |ui| {
             ui.add_space(3.0);
             self.toolbar(ui);
+            if self.doc.is_some() && self.search.open {
+                ui.separator();
+                self.search_bar(ui);
+            }
             if self.doc.is_some() {
                 ui.separator();
                 if let Some(index) = self.selected_index() {
@@ -1142,9 +1501,14 @@ impl eframe::App for App {
                 } else {
                     ui.horizontal(|ui| {
                         ui.set_min_height(PROPERTIES_HEIGHT);
-                        if self.tool == Tool::Select {
+                        if self.selection.is_some() {
+                            ui.label(
+                                "Texte sélectionné : Ctrl+C pour le copier, Ctrl+F pour le rechercher.",
+                            );
+                        } else if self.tool == Tool::Select {
                             ui.weak(
-                                "Cliquez sur un élément ajouté pour le déplacer ou le modifier.",
+                                "Cliquez sur un élément ajouté pour le modifier, ou glissez sur le \
+                                 texte pour le sélectionner.",
                             );
                         } else {
                             ui.label(
@@ -1208,6 +1572,38 @@ impl eframe::App for App {
             );
         }
         self.dialogs(&ctx);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Search,
+    Up,
+    Down,
+}
+
+/// Dessine un pictogramme sur un bouton (la police de l'interface n'en a pas).
+fn paint_icon(ui: &egui::Ui, button: &egui::Response, icon: Icon) {
+    let color = ui.visuals().widgets.style(button).fg_stroke.color;
+    let stroke = Stroke::new(1.6, color);
+    let c = button.rect.center();
+    let painter = ui.painter();
+    match icon {
+        Icon::Search => {
+            painter.circle_stroke(c - Vec2::splat(1.5), 4.2, stroke);
+            painter.line_segment([c + Vec2::splat(1.6), c + Vec2::splat(5.0)], stroke);
+        }
+        Icon::Up | Icon::Down => {
+            let dy = if matches!(icon, Icon::Up) { 2.0 } else { -2.0 };
+            painter.line(
+                vec![
+                    c + Vec2::new(-4.5, dy),
+                    c + Vec2::new(0.0, -dy),
+                    c + Vec2::new(4.5, dy),
+                ],
+                stroke,
+            );
+        }
     }
 }
 

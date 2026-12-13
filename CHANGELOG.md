@@ -1,5 +1,15 @@
 # Historique des versions
 
+## 0.3.0
+
+- Recherche dans tout le document (Ctrl+F, loupe), sans tenir compte des
+  majuscules ni des accents : résultats surlignés, Entrée / Maj+Entrée ou F3
+  pour passer de l'un à l'autre.
+- Sélection du texte en glissant sur la page, copie avec Ctrl+C.
+- « Copier le texte de la page ».
+- Le texte des PDF numérisés avec reconnaissance de caractères (OCR) est
+  aussi trouvé.
+
 ## 0.2.0
 
 - Impression par la boîte de dialogue de Windows (bouton Imprimer, Ctrl+P),

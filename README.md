@@ -5,6 +5,8 @@ Lecteur PDF léger écrit en Rust : un seul exécutable, sans DLL ni connexion I
 ## Fonctions
 
 - Lecture en défilement continu, zoom, saut de page, PDF protégés par mot de passe.
+- **Recherche** dans le document (sans tenir compte des majuscules ni des accents),
+  **sélection et copie** du texte.
 - **Signer** : signature dessinée, tapée au clavier ou importée (photo ou scan, fond blanc retiré).
 - **Date** du jour en trois formats, **texte** libre ou mentions (« Lu et approuvé »…), **coches** et **croix**.
 - Déplacement, redimensionnement, couleur, copie sur toutes les pages (paraphe), annuler / rétablir.
@@ -53,6 +55,9 @@ Un essai réel d'impression vers « Microsoft Print to PDF » existe aussi, à l
 | Ctrl+O | Ouvrir |
 | Ctrl+S / Ctrl+Maj+S | Enregistrer / Enregistrer sous |
 | Ctrl+P | Imprimer |
+| Ctrl+F | Rechercher |
+| Entrée / Maj+Entrée, F3 / Maj+F3 | Résultat suivant / précédent |
+| Glisser sur le texte, puis Ctrl+C | Copier du texte |
 | Ctrl+Z / Ctrl+Y | Annuler / Rétablir |
 | Ctrl+molette, Ctrl + et − | Zoom |
 | Ctrl+0 | Ajuster à la largeur |
@@ -69,13 +74,15 @@ Un essai réel d'impression vers « Microsoft Print to PDF » existe aussi, à l
 | `src/document.rs` | Ouverture et rendu des pages (fil séparé) |
 | `src/annotation.rs` | Éléments ajoutés et leurs tracés |
 | `src/history.rs` | Annuler / rétablir |
+| `src/text.rs` | Texte des pages : recherche et sélection |
 | `src/signature.rs` | Création et mémorisation de la signature |
 | `src/export.rs` | Écriture dans le PDF |
 | `src/print.rs` | Impression (Windows) |
 
 ## Limites connues
 
-- Pas encore de recherche ni de copie de texte.
+- La sélection de texte se fait sur une seule page à la fois.
+- Une page numérisée sans reconnaissance de caractères (OCR) n'a pas de texte à chercher.
 - Pas de remplissage des champs de formulaire : on écrit par-dessus, comme sur papier.
 - Les pages sont imprimées en images à 300 points par pouce au plus.
 - La signature mémorisée est dans `%APPDATA%\LecteurPDF`, non chiffrée : toute

@@ -9,6 +9,7 @@ mod history;
 #[cfg(windows)]
 mod print;
 mod signature;
+mod text;
 
 use eframe::egui;
 
