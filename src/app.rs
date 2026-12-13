@@ -6,6 +6,7 @@ use crate::export;
 use crate::history::History;
 use crate::signature::{BLACK, BLUE, Dialog, Outcome, Signature};
 use crate::text::{self, Box2, Match};
+use crate::theme;
 use chrono::{Datelike, Local};
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Id, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Sense,
@@ -20,7 +21,11 @@ use std::time::Instant;
 const ACTUAL_SIZE: f32 = 96.0 / 72.0;
 const MIN_ZOOM: f32 = 0.2 * ACTUAL_SIZE;
 const MAX_ZOOM: f32 = 6.0 * ACTUAL_SIZE;
-const GAP: f32 = 14.0;
+const GAP: f32 = 20.0;
+/// Espace entre deux groupes de la barre d'outils (pas de trait : de l'air).
+const GROUP: f32 = 16.0;
+/// Largeur des petites fenêtres de dialogue.
+const DIALOG_WIDTH: f32 = 360.0;
 /// Hauteur fixe de la deuxième barre : la page ne bouge pas quand on sélectionne un élément.
 const PROPERTIES_HEIGHT: f32 = 24.0;
 const RED: [u8; 3] = [200, 30, 30];
@@ -145,6 +150,8 @@ pub struct App {
     saved_path: Option<PathBuf>,
     status: String,
     error: bool,
+    /// Moment du dernier message, pour l'effacer de lui-même.
+    status_at: Instant,
     zoom: f32,
     fit_width: bool,
     offset: Vec2,
@@ -163,6 +170,7 @@ impl App {
         // Ctrl + et Ctrl - agrandissent le document, pas l'interface.
         cc.egui_ctx
             .options_mut(|options| options.zoom_with_keyboard = false);
+        theme::install(&cc.egui_ctx);
         let mut app = Self {
             fonts: Fonts::load(),
             doc: None,
@@ -185,6 +193,7 @@ impl App {
             saved_path: None,
             status: String::new(),
             error: false,
+            status_at: Instant::now(),
             zoom: ACTUAL_SIZE,
             fit_width: true,
             offset: Vec2::ZERO,
@@ -206,11 +215,13 @@ impl App {
     fn info(&mut self, message: impl Into<String>) {
         self.status = message.into();
         self.error = false;
+        self.status_at = Instant::now();
     }
 
     fn fail(&mut self, message: impl Into<String>) {
         self.status = message.into();
         self.error = true;
+        self.status_at = Instant::now();
     }
 
     // --- Fichiers -----------------------------------------------------------
@@ -644,17 +655,13 @@ impl App {
                 }
             }
             let any = !self.search.matches.is_empty();
-            let previous = ui.add_enabled(any, egui::Button::new("   "));
-            paint_icon(ui, &previous, Icon::Up);
-            if previous
+            if icon_button(ui, Icon::Up, false, any)
                 .on_hover_text("Résultat précédent (Maj+Entrée)")
                 .clicked()
             {
                 self.next_match(true);
             }
-            let next = ui.add_enabled(any, egui::Button::new("   "));
-            paint_icon(ui, &next, Icon::Down);
-            if next
+            if icon_button(ui, Icon::Down, false, any)
                 .on_hover_text("Résultat suivant (Entrée, F3)")
                 .clicked()
             {
@@ -682,15 +689,17 @@ impl App {
             if ready < total && any {
                 ui.weak(format!("(lecture : {ready} / {total} pages)"));
             }
-            ui.separator();
-            if ui
-                .button("Copier le texte de la page")
+            ui.add_space(GROUP);
+            if bar_button(ui, "Copier le texte de la page", false)
                 .on_hover_text("Tout le texte de la page affichée")
                 .clicked()
             {
                 self.copy_page_text(&ctx);
             }
-            if ui.button("×").on_hover_text("Fermer (Échap)").clicked() {
+            if bar_button(ui, "Terminé", false)
+                .on_hover_text("Fermer la recherche (Échap)")
+                .clicked()
+            {
                 self.close_search();
             }
         });
@@ -851,31 +860,40 @@ impl App {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Ouvrir").on_hover_text("Ctrl+O").clicked() {
+        ui.horizontal(|ui| {
+            ui.set_min_height(30.0);
+            if bar_button(ui, "Ouvrir", false)
+                .on_hover_text("Ctrl+O")
+                .clicked()
+            {
                 self.request_open(&ctx, None);
             }
             let Some(pages) = self.doc.as_ref().map(|doc| doc.pages.len()) else {
                 return;
             };
-            if ui.button("Enregistrer").on_hover_text("Ctrl+S").clicked() {
+            if bar_button(ui, "Enregistrer", false)
+                .on_hover_text("Ctrl+S")
+                .clicked()
+            {
                 self.save(false);
             }
-            if ui
-                .button("Enregistrer sous…")
+            if bar_button(ui, "Enregistrer sous…", false)
                 .on_hover_text("Ctrl+Maj+S")
                 .clicked()
             {
                 self.save(true);
             }
             #[cfg(windows)]
-            if ui.button("Imprimer").on_hover_text("Ctrl+P").clicked() {
+            if bar_button(ui, "Imprimer", false)
+                .on_hover_text("Ctrl+P")
+                .clicked()
+            {
                 self.print(&ctx);
             }
-            ui.separator();
+            ui.add_space(GROUP);
 
-            if ui
-                .selectable_label(self.tool == Tool::Signature, "Signer")
+            if bar_button(ui, "Signer", self.tool == Tool::Signature)
+                .on_hover_text("Poser ma signature")
                 .clicked()
             {
                 if self.signature.is_some() {
@@ -884,21 +902,22 @@ impl App {
                     self.dialog = Some(Dialog::new());
                 }
             }
-            if ui
-                .button("Ma signature…")
-                .on_hover_text("Créer ou changer la signature")
+            if icon_button(ui, Icon::Chevron, false, true)
+                .on_hover_text("Créer ou changer ma signature")
                 .clicked()
             {
                 self.dialog = Some(Dialog::new());
             }
-            ui.menu_button("Date", |ui| {
+            let date = matches!(self.tool, Tool::Date(_));
+            menu(ui, "Date", date, |ui| {
                 for format in [DateFormat::Short, DateFormat::Long, DateFormat::Iso] {
                     if ui.button(format.today()).clicked() {
                         self.tool = Tool::Date(format);
                     }
                 }
             });
-            ui.menu_button("Texte", |ui| {
+            let text = matches!(self.tool, Tool::Text(_));
+            menu(ui, "Texte", text, |ui| {
                 if ui.button("Texte libre").clicked() {
                     self.tool = Tool::Text("");
                 }
@@ -910,7 +929,7 @@ impl App {
                 }
             });
             for (tool, label) in [(Tool::Check, "Coche"), (Tool::Cross, "Croix")] {
-                if ui.selectable_label(self.tool == tool, label).clicked() {
+                if bar_button(ui, label, self.tool == tool).clicked() {
                     self.tool = if self.tool == tool {
                         Tool::Select
                     } else {
@@ -918,65 +937,79 @@ impl App {
                     };
                 }
             }
-            ui.separator();
-            if ui
-                .add_enabled(self.history.can_undo(), egui::Button::new("Annuler"))
-                .on_hover_text("Ctrl+Z")
+            ui.add_space(GROUP);
+            if icon_button(ui, Icon::Undo, false, self.history.can_undo())
+                .on_hover_text("Annuler (Ctrl+Z)")
                 .clicked()
             {
                 self.step(true);
             }
-            if ui
-                .add_enabled(self.history.can_redo(), egui::Button::new("Rétablir"))
-                .on_hover_text("Ctrl+Y")
+            if icon_button(ui, Icon::Redo, false, self.history.can_redo())
+                .on_hover_text("Rétablir (Ctrl+Y)")
                 .clicked()
             {
                 self.step(false);
             }
-            ui.separator();
 
-            let search = ui.selectable_label(self.search.open, "    ");
-            paint_icon(ui, &search, Icon::Search);
-            if search.on_hover_text("Rechercher (Ctrl+F)").clicked() {
-                if self.search.open {
-                    self.close_search();
-                } else {
-                    self.open_search();
-                }
-            }
-            ui.separator();
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.page_input)
-                    .desired_width(34.0)
-                    .align(Align2::CENTER_CENTER),
-            );
-            if response.lost_focus() {
-                if ui.input(|i| i.key_pressed(Key::Enter))
-                    && let Ok(page) = self.page_input.trim().parse::<usize>()
+            // Navigation, alignée à droite comme dans les visionneuses du système.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icon_button(ui, Icon::Search, self.search.open, true)
+                    .on_hover_text("Rechercher (Ctrl+F)")
+                    .clicked()
                 {
-                    self.go_to(page.saturating_sub(1));
+                    if self.search.open {
+                        self.close_search();
+                    } else {
+                        self.open_search();
+                    }
                 }
-            } else if !response.has_focus() {
-                self.page_input = (self.current_page() + 1).to_string();
-            }
-            ui.label(format!("/ {pages}"));
-            ui.separator();
-            if ui.button("−").on_hover_text("Zoom arrière").clicked() {
-                self.zoom_by(1.0 / 1.2);
-            }
-            if ui
-                .button(format!("{:.0} %", self.zoom / ACTUAL_SIZE * 100.0))
+                ui.add_space(GROUP);
+                if bar_button(ui, "Largeur", self.fit_width)
+                    .on_hover_text("Ajuster à la largeur (Ctrl+0)")
+                    .clicked()
+                {
+                    self.fit_width = !self.fit_width;
+                }
+                if bar_button(ui, "+", false)
+                    .on_hover_text("Zoom avant")
+                    .clicked()
+                {
+                    self.zoom_by(1.2);
+                }
+                if bar_button(
+                    ui,
+                    &format!("{:.0} %", self.zoom / ACTUAL_SIZE * 100.0),
+                    false,
+                )
                 .on_hover_text("Revenir à 100 %")
                 .clicked()
-            {
-                self.zoom_by(ACTUAL_SIZE / self.zoom);
-            }
-            if ui.button("+").on_hover_text("Zoom avant").clicked() {
-                self.zoom_by(1.2);
-            }
-            if ui.selectable_label(self.fit_width, "Largeur").clicked() {
-                self.fit_width = !self.fit_width;
-            }
+                {
+                    self.zoom_by(ACTUAL_SIZE / self.zoom);
+                }
+                if bar_button(ui, "−", false)
+                    .on_hover_text("Zoom arrière")
+                    .clicked()
+                {
+                    self.zoom_by(1.0 / 1.2);
+                }
+                ui.add_space(GROUP);
+                ui.weak(format!("sur {pages}"));
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.page_input)
+                        .desired_width(30.0)
+                        .align(Align2::CENTER_CENTER),
+                );
+                if response.lost_focus() {
+                    if ui.input(|i| i.key_pressed(Key::Enter))
+                        && let Ok(page) = self.page_input.trim().parse::<usize>()
+                    {
+                        self.go_to(page.saturating_sub(1));
+                    }
+                } else if !response.has_focus() {
+                    self.page_input = (self.current_page() + 1).to_string();
+                }
+                ui.weak("Page");
+            });
         });
     }
 
@@ -1035,7 +1068,11 @@ impl App {
                 .button("Copier sur toutes les pages")
                 .on_hover_text("Pratique pour parapher un contrat")
                 .clicked();
-            delete = ui.button("Supprimer").on_hover_text("Suppr").clicked();
+            let red = ui.visuals().error_fg_color;
+            delete = ui
+                .button(egui::RichText::new("Supprimer").color(red))
+                .on_hover_text("Suppr")
+                .clicked();
         });
         if *item != before[index] {
             item.refit(fonts);
@@ -1119,15 +1156,24 @@ impl App {
                     .collect(),
             );
 
+            let page_shadow = egui::Shadow {
+                offset: [0, 4],
+                blur: 18,
+                spread: 0,
+                color: Color32::from_black_alpha(if ui.visuals().dark_mode { 110 } else { 30 }),
+            };
             for (page, info) in doc.pages.iter().enumerate().take(end).skip(first) {
                 let rect = rect_of(page);
                 let painter = ui.painter();
-                painter.rect_filled(
-                    rect.translate(Vec2::splat(2.0)),
-                    0.0,
-                    Color32::from_black_alpha(50),
-                );
+                // La page flotte : une ombre large et douce, un filet presque invisible.
+                painter.add(page_shadow.as_shape(rect, 0));
                 painter.rect_filled(rect, 0.0, Color32::WHITE);
+                painter.rect_stroke(
+                    rect,
+                    0.0,
+                    Stroke::new(0.5, Color32::from_black_alpha(28)),
+                    StrokeKind::Outside,
+                );
                 if let Some((_, texture)) = self.page_textures.get(&page) {
                     painter.image(texture.id(), rect, UV, Color32::WHITE);
                 }
@@ -1269,7 +1315,7 @@ impl App {
             }
 
             let bounds = item_rect(&self.items[index], rect, self.zoom).expand(3.0);
-            let accent = Color32::from_rgb(40, 120, 230);
+            let accent = theme::palette(ui.ctx()).accent;
             ui.painter()
                 .rect_stroke(bounds, 0.0, Stroke::new(1.0, accent), StrokeKind::Outside);
             let corner = Rect::from_center_size(bounds.max, Vec2::splat(10.0));
@@ -1372,6 +1418,93 @@ impl App {
         }
     }
 
+    /// Écran d'accueil : un document, une phrase, un bouton.
+    fn welcome(&mut self, ui: &mut egui::Ui) {
+        let palette = theme::palette(ui.ctx());
+        let top = (ui.available_height() / 2.0 - 120.0).max(20.0);
+        ui.vertical_centered(|ui| {
+            ui.add_space(top);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(78.0, 100.0), Sense::hover());
+            paint_document(ui, rect, &palette);
+            ui.add_space(22.0);
+            ui.label(theme_text(
+                "Ouvrez un PDF",
+                theme::semibold(20.0),
+                palette.text,
+            ));
+            ui.add_space(6.0);
+            ui.label(theme_text(
+                "Pour le lire, le signer, le dater ou l'imprimer.",
+                egui::FontId::proportional(13.0),
+                palette.secondary,
+            ));
+            ui.add_space(20.0);
+            let open =
+                egui::Button::new(egui::RichText::new("Ouvrir un PDF…").color(Color32::WHITE))
+                    .fill(palette.accent)
+                    .stroke(Stroke::NONE)
+                    .corner_radius(7)
+                    .min_size(Vec2::new(150.0, 32.0));
+            if ui.add(open).clicked() {
+                self.request_open(&ui.ctx().clone(), None);
+            }
+            ui.add_space(10.0);
+            ui.label(theme_text(
+                "ou glissez-le dans cette fenêtre",
+                egui::FontId::proportional(11.5),
+                palette.secondary,
+            ));
+        });
+    }
+
+    /// Message en bulle, en bas de la fenêtre. Les informations s'effacent
+    /// d'elles-mêmes ; les erreurs restent jusqu'à ce qu'on les ferme.
+    fn toast(&mut self, ctx: &egui::Context) {
+        if self.status.is_empty() {
+            return;
+        }
+        let lifetime = std::time::Duration::from_millis(3500 + 45 * self.status.len() as u64);
+        let busy = self.printing.lock().unwrap().busy;
+        if !self.error && !busy {
+            let elapsed = self.status_at.elapsed();
+            if elapsed >= lifetime {
+                self.status.clear();
+                return;
+            }
+            ctx.request_repaint_after(lifetime - elapsed);
+        }
+        let palette = theme::palette(ctx);
+        let mut close = false;
+        egui::Area::new(Id::unique("bulle"))
+            .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -18.0))
+            .order(egui::Order::Foreground)
+            .interactable(true)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(palette.chrome)
+                    .stroke(Stroke::new(1.0, palette.hairline))
+                    .corner_radius(10)
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .shadow(ui.visuals().popup_shadow)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let color = if self.error {
+                                ui.visuals().error_fg_color
+                            } else {
+                                palette.text
+                            };
+                            ui.label(egui::RichText::new(&self.status).color(color));
+                            if self.error {
+                                close = bar_button(ui, "Fermer", false).clicked();
+                            }
+                        });
+                    });
+            });
+        if close {
+            self.status.clear();
+        }
+    }
+
     fn dialogs(&mut self, ctx: &egui::Context) {
         if let Some(dialog) = &mut self.dialog {
             match dialog.show(ctx, &self.fonts) {
@@ -1387,22 +1520,26 @@ impl App {
 
         if let Some(mut prompt) = self.password.take() {
             let (mut submit, mut cancel) = (false, false);
-            egui::Modal::new(Id::unique("mot de passe")).show(ctx, |ui| {
-                ui.heading("PDF protégé");
-                ui.label(format!("Mot de passe de {} :", file_name(&prompt.path)));
-                let field = ui.add(egui::TextEdit::singleline(&mut prompt.password).password(true));
-                submit = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if !submit {
-                    field.request_focus();
-                }
-                if prompt.wrong {
-                    ui.colored_label(ui.visuals().error_fg_color, "Mot de passe incorrect.");
-                }
-                ui.horizontal(|ui| {
-                    submit |= ui.button("Ouvrir").clicked();
-                    cancel = ui.button("Annuler").clicked();
+            egui::Modal::new(Id::unique("mot de passe"))
+                .frame(theme::dialog(ctx))
+                .show(ctx, |ui| {
+                    ui.set_width(DIALOG_WIDTH);
+                    ui.heading("PDF protégé");
+                    ui.label(format!("Mot de passe de {} :", file_name(&prompt.path)));
+                    let field =
+                        ui.add(egui::TextEdit::singleline(&mut prompt.password).password(true));
+                    submit = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if !submit {
+                        field.request_focus();
+                    }
+                    if prompt.wrong {
+                        ui.colored_label(ui.visuals().error_fg_color, "Mot de passe incorrect.");
+                    }
+                    theme::buttons(ui, DIALOG_WIDTH, |ui| {
+                        submit |= ui.add(theme::primary(ui, "Ouvrir")).clicked();
+                        cancel = ui.button("Annuler").clicked();
+                    });
                 });
-            });
             if submit {
                 self.open(ctx, prompt.path, &prompt.password);
             } else if !cancel {
@@ -1412,19 +1549,21 @@ impl App {
 
         if let Some(pending) = self.pending.clone() {
             let (mut proceed, mut cancel) = (false, false);
-            egui::Modal::new(Id::unique("non enregistré")).show(ctx, |ui| {
-                ui.heading("Modifications non enregistrées");
-                ui.label("Voulez-vous enregistrer vos ajouts avant de continuer ?");
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Enregistrer").clicked() {
-                        proceed = self.save(false);
-                        cancel = !proceed;
-                    }
-                    proceed |= ui.button("Ne pas enregistrer").clicked();
-                    cancel |= ui.button("Annuler").clicked();
+            egui::Modal::new(Id::unique("non enregistré"))
+                .frame(theme::dialog(ctx))
+                .show(ctx, |ui| {
+                    ui.set_width(DIALOG_WIDTH);
+                    ui.heading("Modifications non enregistrées");
+                    ui.label("Voulez-vous enregistrer vos ajouts avant de continuer ?");
+                    theme::buttons(ui, DIALOG_WIDTH, |ui| {
+                        if ui.add(theme::primary(ui, "Enregistrer")).clicked() {
+                            proceed = self.save(false);
+                            cancel = !proceed;
+                        }
+                        cancel |= ui.button("Annuler").clicked();
+                        proceed |= ui.button("Ne pas enregistrer").clicked();
+                    });
                 });
-            });
             if cancel {
                 self.pending = None;
             }
@@ -1487,75 +1626,50 @@ impl eframe::App for App {
         self.item_textures
             .retain(|id, _| *id == 0 || items.iter().any(|item| item.id == *id));
 
-        egui::Panel::top("outils").show(ui, |ui| {
-            ui.add_space(3.0);
-            self.toolbar(ui);
-            if self.doc.is_some() && self.search.open {
-                ui.separator();
-                self.search_bar(ui);
-            }
-            if self.doc.is_some() {
-                ui.separator();
-                if let Some(index) = self.selected_index() {
-                    self.properties(ui, index);
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.set_min_height(PROPERTIES_HEIGHT);
-                        if self.selection.is_some() {
-                            ui.label(
-                                "Texte sélectionné : Ctrl+C pour le copier, Ctrl+F pour le rechercher.",
-                            );
-                        } else if self.tool == Tool::Select {
-                            ui.weak(
-                                "Cliquez sur un élément ajouté pour le modifier, ou glissez sur le \
-                                 texte pour le sélectionner.",
-                            );
-                        } else {
-                            ui.label(
-                                "Cliquez dans la page pour poser l'élément. Échap pour annuler.",
-                            );
-                        }
-                    });
+        let palette = theme::palette(&ctx);
+        let bar = egui::Frame::new()
+            .fill(palette.chrome)
+            .inner_margin(egui::Margin::symmetric(10, 5));
+        // Sans document, l'écran d'accueil suffit : pas de barre d'outils.
+        if self.doc.is_some() {
+            egui::Panel::top("outils").frame(bar).show(ui, |ui| {
+                self.toolbar(ui);
+                if self.doc.is_some() && self.search.open {
+                    ui.separator();
+                    self.search_bar(ui);
                 }
-            }
-            ui.add_space(3.0);
-        });
-        if !self.status.is_empty() {
-            egui::Panel::bottom("message").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.small_button("×").clicked() {
-                        self.status.clear();
-                    }
-                    if self.error {
-                        ui.colored_label(ui.visuals().error_fg_color, &self.status);
+                if self.doc.is_some() {
+                    ui.separator();
+                    if let Some(index) = self.selected_index() {
+                        self.properties(ui, index);
                     } else {
-                        ui.label(&self.status);
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(PROPERTIES_HEIGHT);
+                            let hint = if self.selection.is_some() {
+                                "Texte sélectionné : Ctrl+C pour le copier, Ctrl+F pour le rechercher."
+                            } else if self.tool == Tool::Select {
+                                "Cliquez sur un élément ajouté pour le modifier, ou glissez sur le \
+                                 texte pour le sélectionner."
+                            } else {
+                                "Cliquez dans la page pour poser l'élément. Échap pour annuler."
+                            };
+                            ui.add_space(5.0);
+                            ui.label(egui::RichText::new(hint).small().weak());
+                        });
                     }
-                });
+                }
             });
         }
-        let background = if ctx.global_style().visuals.dark_mode {
-            Color32::from_gray(40)
-        } else {
-            Color32::from_gray(205)
-        };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(background))
+            .frame(egui::Frame::new().fill(palette.canvas))
             .show(ui, |ui| {
                 if self.doc.is_some() {
                     self.pages(ui);
                 } else {
-                    ui.centered_and_justified(|ui| {
-                        let hint = "Glissez un PDF ici, ou cliquez pour en choisir un";
-                        let label = egui::Label::new(egui::RichText::new(hint).size(18.0))
-                            .sense(Sense::click())
-                            .selectable(false);
-                        if ui.add(label).clicked() {
-                            self.request_open(&ctx, None);
-                        }
-                    });
+                    self.welcome(ui);
                 }
             });
+        self.toast(&ctx);
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let screen = ctx.content_rect();
             let painter = ctx.layer_painter(egui::LayerId::new(
@@ -1575,20 +1689,154 @@ impl eframe::App for App {
     }
 }
 
+/// Bouton de barre d'outils : sans cadre au repos, un fond arrondi au survol,
+/// teinté d'accent quand l'outil est actif.
+fn bar_button(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
+    ui.add(
+        egui::Button::new(text)
+            .selected(selected)
+            .frame_when_inactive(selected),
+    )
+}
+
+/// Menu de la barre d'outils, au même aspect que ses boutons.
+fn menu(ui: &mut egui::Ui, text: &str, selected: bool, content: impl FnOnce(&mut egui::Ui)) {
+    let button = egui::Button::new(text)
+        .selected(selected)
+        .frame_when_inactive(selected);
+    egui::containers::menu::MenuButton::from_button(button).ui(ui, content);
+}
+
+fn icon_button(ui: &mut egui::Ui, icon: Icon, selected: bool, enabled: bool) -> egui::Response {
+    let button = egui::Button::new(if matches!(icon, Icon::Chevron) {
+        " "
+    } else {
+        "   "
+    })
+    .selected(selected)
+    .frame_when_inactive(selected);
+    let response = ui.add_enabled(enabled, button);
+    let color = if selected {
+        ui.visuals().selection.stroke.color
+    } else {
+        ui.visuals().widgets.style(&response).fg_stroke.color
+    };
+    paint_icon(ui, &response, icon, color);
+    response
+}
+
+fn theme_text(text: &str, font: egui::FontId, color: Color32) -> egui::RichText {
+    egui::RichText::new(text).font(font).color(color)
+}
+
+/// Feuille au coin replié, avec un trait de signature à l'accent.
+fn paint_document(ui: &egui::Ui, rect: Rect, palette: &theme::Palette) {
+    let painter = ui.painter();
+    let fold = 18.0;
+    let shadow = egui::Shadow {
+        offset: [0, 6],
+        blur: 22,
+        spread: 0,
+        color: Color32::from_black_alpha(if ui.visuals().dark_mode { 120 } else { 34 }),
+    };
+    painter.add(shadow.as_shape(rect, 4));
+    let outline = vec![
+        rect.left_top(),
+        rect.right_top() - Vec2::new(fold, 0.0),
+        rect.right_top() + Vec2::new(0.0, fold),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ];
+    painter.add(egui::Shape::convex_polygon(
+        outline,
+        Color32::WHITE,
+        Stroke::new(1.0, palette.hairline_strong),
+    ));
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            rect.right_top() - Vec2::new(fold, 0.0),
+            rect.right_top() + Vec2::new(-fold, fold),
+            rect.right_top() + Vec2::new(0.0, fold),
+        ],
+        palette.hover,
+        Stroke::new(1.0, palette.hairline_strong),
+    ));
+    let line = Stroke::new(2.0, Color32::from_gray(222));
+    for (i, width) in [44.0, 52.0, 36.0].into_iter().enumerate() {
+        let y = rect.top() + 26.0 + i as f32 * 10.0;
+        painter.line_segment(
+            [
+                Pos2::new(rect.left() + 12.0, y),
+                Pos2::new(rect.left() + 12.0 + width, y),
+            ],
+            line,
+        );
+    }
+    // Paraphe : une courbe tracée d'un seul geste.
+    let base = Pos2::new(rect.left() + 14.0, rect.bottom() - 22.0);
+    let signature = egui::epaint::CubicBezierShape::from_points_stroke(
+        [
+            base,
+            base + Vec2::new(14.0, -22.0),
+            base + Vec2::new(24.0, 16.0),
+            base + Vec2::new(48.0, -8.0),
+        ],
+        false,
+        Color32::TRANSPARENT,
+        Stroke::new(1.8, palette.accent),
+    );
+    painter.add(signature);
+}
+
 #[derive(Clone, Copy)]
 enum Icon {
     Search,
     Up,
     Down,
+    Undo,
+    Redo,
+    Chevron,
 }
 
 /// Dessine un pictogramme sur un bouton (la police de l'interface n'en a pas).
-fn paint_icon(ui: &egui::Ui, button: &egui::Response, icon: Icon) {
-    let color = ui.visuals().widgets.style(button).fg_stroke.color;
-    let stroke = Stroke::new(1.6, color);
+fn paint_icon(ui: &egui::Ui, button: &egui::Response, icon: Icon, color: Color32) {
+    let stroke = Stroke::new(1.5, color);
     let c = button.rect.center();
     let painter = ui.painter();
     match icon {
+        Icon::Chevron => {
+            painter.line(
+                vec![
+                    c + Vec2::new(-3.0, -1.5),
+                    c + Vec2::new(0.0, 1.5),
+                    c + Vec2::new(3.0, -1.5),
+                ],
+                stroke,
+            );
+        }
+        Icon::Undo | Icon::Redo => {
+            // Demi-cercle par-dessus, flèche vers le bas à son extrémité.
+            let side = if matches!(icon, Icon::Undo) {
+                -1.0
+            } else {
+                1.0
+            };
+            let center = c + Vec2::new(0.0, 1.5);
+            let radius = 4.5;
+            let arc: Vec<Pos2> = (0..=10)
+                .map(|i| {
+                    let angle = std::f32::consts::PI * i as f32 / 10.0;
+                    center + Vec2::new(-side * radius * angle.cos(), -radius * angle.sin())
+                })
+                .collect();
+            let tip = center + Vec2::new(side * radius, 2.5);
+            painter.line(arc, stroke);
+            painter.line_segment([center + Vec2::new(side * radius, 0.0), tip], stroke);
+            painter.line(
+                vec![tip + Vec2::new(-2.5, -2.5), tip, tip + Vec2::new(2.5, -2.5)],
+                stroke,
+            );
+        }
         Icon::Search => {
             painter.circle_stroke(c - Vec2::splat(1.5), 4.2, stroke);
             painter.line_segment([c + Vec2::splat(1.6), c + Vec2::splat(5.0)], stroke);

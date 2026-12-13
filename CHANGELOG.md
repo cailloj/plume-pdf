@@ -1,5 +1,17 @@
 # Historique des versions
 
+## Non publié
+
+- Nouvelle apparence, plus sobre : police du système (Segoe UI), gris
+  neutres et un seul bleu, boutons de barre d'outils sans cadre, navigation
+  et zoom à droite, annuler et rétablir en pictogrammes.
+- La page flotte sur le fond avec une ombre douce.
+- Écran d'accueil épuré, sans barre d'outils, avec un bouton « Ouvrir un PDF… ».
+- Les messages s'affichent dans une bulle qui s'efface d'elle-même ; les
+  erreurs restent jusqu'à ce qu'on les ferme.
+- Fenêtres de dialogue aérées, bouton principal en bleu à droite.
+- Suit le mode clair ou sombre de Windows.
+
 ## 0.3.0
 
 - Recherche dans tout le document (Ctrl+F, loupe), sans tenir compte des

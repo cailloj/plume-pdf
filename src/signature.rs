@@ -273,56 +273,57 @@ impl Dialog {
 
     pub fn show(&mut self, ctx: &egui::Context, fonts: &Fonts) -> Outcome {
         let mut outcome = Outcome::Pending;
-        let response = egui::Modal::new(egui::Id::unique("signature")).show(ctx, |ui| {
-            ui.set_width(CANVAS.x);
-            ui.heading("Ma signature");
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.mode, Mode::Draw, "Dessiner");
-                ui.selectable_value(&mut self.mode, Mode::Type, "Taper mon nom");
-                ui.selectable_value(&mut self.mode, Mode::Import, "Importer une image");
-                if self.mode != Mode::Import {
-                    ui.separator();
-                    ui.selectable_value(&mut self.color, BLUE, "Bleu");
-                    ui.selectable_value(&mut self.color, BLACK, "Noir");
-                }
-            });
-            ui.add_space(4.0);
-
-            let signature = match self.mode {
-                Mode::Draw => self.draw(ui),
-                Mode::Type => self.type_name(ui, fonts),
-                Mode::Import => self.import(ui),
-            };
-
-            if !self.error.is_empty() {
-                ui.colored_label(ui.visuals().error_fg_color, &self.error);
-            }
-            ui.checkbox(&mut self.remember, "Mémoriser sur cet ordinateur");
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let use_it = egui::Button::new("Utiliser cette signature");
-                if ui.add_enabled(signature.is_some(), use_it).clicked()
-                    && let Some(signature) = signature
-                {
-                    if self.remember {
-                        match signature.save() {
-                            Ok(()) => outcome = Outcome::Accepted(signature),
-                            Err(e) => {
-                                self.error = format!("mémorisation impossible : {e}");
-                                self.remember = false;
-                            }
-                        }
-                    } else {
-                        Signature::forget();
-                        outcome = Outcome::Accepted(signature);
+        let response = egui::Modal::new(egui::Id::unique("signature"))
+            .frame(crate::theme::dialog(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(CANVAS.x);
+                ui.heading("Ma signature");
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.mode, Mode::Draw, "Dessiner");
+                    ui.selectable_value(&mut self.mode, Mode::Type, "Taper mon nom");
+                    ui.selectable_value(&mut self.mode, Mode::Import, "Importer une image");
+                    if self.mode != Mode::Import {
+                        ui.separator();
+                        ui.selectable_value(&mut self.color, BLUE, "Bleu");
+                        ui.selectable_value(&mut self.color, BLACK, "Noir");
                     }
+                });
+                ui.add_space(4.0);
+
+                let signature = match self.mode {
+                    Mode::Draw => self.draw(ui),
+                    Mode::Type => self.type_name(ui, fonts),
+                    Mode::Import => self.import(ui),
+                };
+
+                if !self.error.is_empty() {
+                    ui.colored_label(ui.visuals().error_fg_color, &self.error);
                 }
-                if ui.button("Annuler").clicked() {
-                    outcome = Outcome::Cancelled;
-                }
+                ui.checkbox(&mut self.remember, "Mémoriser sur cet ordinateur");
+                crate::theme::buttons(ui, CANVAS.x, |ui| {
+                    let use_it = crate::theme::primary(ui, "Utiliser cette signature");
+                    if ui.add_enabled(signature.is_some(), use_it).clicked()
+                        && let Some(signature) = signature
+                    {
+                        if self.remember {
+                            match signature.save() {
+                                Ok(()) => outcome = Outcome::Accepted(signature),
+                                Err(e) => {
+                                    self.error = format!("mémorisation impossible : {e}");
+                                    self.remember = false;
+                                }
+                            }
+                        } else {
+                            Signature::forget();
+                            outcome = Outcome::Accepted(signature);
+                        }
+                    }
+                    if ui.button("Annuler").clicked() {
+                        outcome = Outcome::Cancelled;
+                    }
+                });
             });
-        });
         // Un clic à côté ne ferme pas la fenêtre : le dessin en cours serait perdu.
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && response.is_top_modal {
             outcome = Outcome::Cancelled;

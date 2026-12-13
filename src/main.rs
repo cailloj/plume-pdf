@@ -10,6 +10,7 @@ mod history;
 mod print;
 mod signature;
 mod text;
+mod theme;
 
 use eframe::egui;
 
@@ -20,7 +21,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title(concat!("Lecteur PDF ", env!("CARGO_PKG_VERSION")))
             .with_inner_size([1280.0, 850.0])
-            .with_min_inner_size([640.0, 400.0])
+            .with_min_inner_size([960.0, 520.0])
             .with_icon(icon),
         ..Default::default()
     };
