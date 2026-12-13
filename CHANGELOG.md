@@ -1,6 +1,6 @@
 # Historique des versions
 
-## Non publié
+## 0.4.0
 
 - Nouvelle apparence, plus sobre : police du système (Segoe UI), gris
   neutres et un seul bleu, boutons de barre d'outils sans cadre, navigation
