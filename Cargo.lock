@@ -1328,6 +1328,7 @@ dependencies = [
  "lopdf",
  "rfd",
  "ttf-parser",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 

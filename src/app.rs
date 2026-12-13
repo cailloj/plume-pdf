@@ -11,6 +11,7 @@ use eframe::egui::{
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Points d'écran par point PDF à 100 %.
@@ -83,6 +84,14 @@ struct PasswordPrompt {
     wrong: bool,
 }
 
+/// Avancement de l'impression, partagé avec le fil qui l'exécute.
+#[derive(Default)]
+struct Printing {
+    busy: bool,
+    /// Dernier message et s'il signale une erreur.
+    message: Option<(String, bool)>,
+}
+
 struct ItemTexture {
     item: Item,
     scale: f32,
@@ -108,6 +117,9 @@ pub struct App {
     password: Option<PasswordPrompt>,
     pending: Option<Pending>,
     closing: bool,
+    /// Fermeture demandée pendant une impression : elle attend la fin.
+    close_after_print: bool,
+    printing: Arc<Mutex<Printing>>,
     dirty: bool,
     saved_path: Option<PathBuf>,
     status: String,
@@ -145,6 +157,8 @@ impl App {
             password: None,
             pending: None,
             closing: false,
+            close_after_print: false,
+            printing: Arc::default(),
             dirty: false,
             saved_path: None,
             status: String::new(),
@@ -239,6 +253,65 @@ impl App {
         }
     }
 
+    /// Le PDF avec les éléments ajoutés.
+    fn signed_bytes(&self, doc: &Document) -> Result<Vec<u8>, String> {
+        // Un texte laissé vide ne doit rien écrire.
+        let items: Vec<Item> = self
+            .items
+            .iter()
+            .filter(|item| !is_blank(item))
+            .cloned()
+            .collect();
+        export::export(&doc.bytes, &doc.password, &doc.pages, &items, &self.fonts)
+    }
+
+    /// Imprime le document tel qu'affiché, ajouts non enregistrés compris.
+    #[cfg(windows)]
+    fn print(&mut self, ctx: &egui::Context) {
+        let Some(doc) = &self.doc else { return };
+        if self.printing.lock().unwrap().busy {
+            self.info("Une impression est déjà en cours.");
+            return;
+        }
+        let bytes = if self.items.is_empty() {
+            Ok(doc.bytes.clone())
+        } else {
+            self.signed_bytes(doc).map(Arc::new)
+        };
+        let (password, title) = (doc.password.clone(), file_name(&doc.path));
+        let job = bytes.and_then(|bytes| {
+            let job = crate::print::ask(doc.pages.len(), self.current_page())?;
+            Ok(job.map(|job| (job, bytes)))
+        });
+        let (job, bytes) = match job {
+            Ok(Some(job)) => job,
+            Ok(None) => return,
+            Err(reason) => return self.fail(format!("Impression : {reason}")),
+        };
+        self.printing.lock().unwrap().busy = true;
+        let (shared, ctx) = (self.printing.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let report = |message: String, error: bool, busy: bool| {
+                *shared.lock().unwrap() = Printing {
+                    busy,
+                    message: Some((message, error)),
+                };
+                ctx.request_repaint();
+            };
+            let run = std::panic::AssertUnwindSafe(|| {
+                job.run(bytes, &password, &title, None, |page, total| {
+                    report(format!("Impression : page {page} sur {total}…"), false, true);
+                })
+            });
+            match std::panic::catch_unwind(run) {
+                Ok(Ok(1)) => report("1 page envoyée à l'imprimante.".into(), false, false),
+                Ok(Ok(n)) => report(format!("{n} pages envoyées à l'imprimante."), false, false),
+                Ok(Err(reason)) => report(format!("Impression : {reason}"), true, false),
+                Err(_) => report("Impression : erreur inattendue".into(), true, false),
+            }
+        });
+    }
+
     /// Renvoie `true` si le fichier a été écrit.
     fn save(&mut self, ask: bool) -> bool {
         let Some(doc) = &self.doc else { return false };
@@ -251,14 +324,8 @@ impl App {
                 .save_file()
         });
         let Some(target) = target else { return false };
-        // Un texte laissé vide ne doit rien écrire.
-        let items: Vec<Item> = self
-            .items
-            .iter()
-            .filter(|item| !is_blank(item))
-            .cloned()
-            .collect();
-        let result = export::export(&doc.bytes, &doc.password, &doc.pages, &items, &self.fonts)
+        let result = self
+            .signed_bytes(doc)
             .and_then(|data| export::write_file(&target, &data));
         match result {
             Ok(()) => {
@@ -459,6 +526,10 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::S) {
             self.save(false);
         }
+        #[cfg(windows)]
+        if pressed(Modifiers::COMMAND, Key::P) {
+            self.print(ctx);
+        }
         if pressed(Modifiers::COMMAND, Key::Plus) || pressed(Modifiers::COMMAND, Key::Equals) {
             self.zoom_by(1.2);
         }
@@ -544,6 +615,10 @@ impl App {
                 .clicked()
             {
                 self.save(true);
+            }
+            #[cfg(windows)]
+            if ui.button("Imprimer").on_hover_text("Ctrl+P").clicked() {
+                self.print(&ctx);
             }
             ui.separator();
 
@@ -1026,6 +1101,24 @@ impl eframe::App for App {
         if ctx.input(|i| i.viewport().close_requested()) && self.dirty && !self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.pending = Some(Pending::Close);
+        }
+        let (busy, message) = {
+            let mut printing = self.printing.lock().unwrap();
+            (printing.busy, printing.message.take())
+        };
+        if let Some((message, error)) = message {
+            (self.status, self.error) = (message, error);
+        }
+        if busy && ctx.input(|i| i.viewport().close_requested()) {
+            // Quitter maintenant ferait perdre les pages restantes.
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_after_print = !self.dirty || self.closing;
+        }
+        if self.close_after_print && !busy {
+            self.close_after_print = false;
+            if !self.error {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
         let dropped = ctx.input(|i| {
             let file = i.raw.dropped_files.first()?;

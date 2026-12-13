@@ -8,6 +8,7 @@ Lecteur PDF léger écrit en Rust : un seul exécutable, sans DLL ni connexion I
 - **Signer** : signature dessinée, tapée au clavier ou importée (photo ou scan, fond blanc retiré).
 - **Date** du jour en trois formats, **texte** libre ou mentions (« Lu et approuvé »…), **coches** et **croix**.
 - Déplacement, redimensionnement, couleur, copie sur toutes les pages (paraphe), annuler / rétablir.
+- **Impression** avec la boîte de dialogue de Windows, ajouts non enregistrés compris.
 - L'enregistrement propose un nouveau fichier `…-signé.pdf` ; le contenu d'origine est conservé à l'identique.
 
 La signature est **visuelle** (comme une signature manuscrite scannée). Ce n'est pas une
@@ -28,6 +29,7 @@ pendant la compilation, ajouter `-j2`. Les tests se lancent avec `cargo test`.
 | --- | --- |
 | Ctrl+O | Ouvrir |
 | Ctrl+S / Ctrl+Maj+S | Enregistrer / Enregistrer sous |
+| Ctrl+P | Imprimer |
 | Ctrl+Z / Ctrl+Y | Annuler / Rétablir |
 | Ctrl+molette, Ctrl + et − | Zoom |
 | Ctrl+0 | Ajuster à la largeur |
@@ -45,5 +47,6 @@ pendant la compilation, ajouter `-j2`. Les tests se lancent avec `cargo test`.
 | `src/annotation.rs` | Éléments ajoutés et leurs tracés |
 | `src/signature.rs` | Création et mémorisation de la signature |
 | `src/export.rs` | Écriture dans le PDF |
+| `src/print.rs` | Impression (Windows) |
 
 La signature mémorisée est dans `%APPDATA%\LecteurPDF`, non chiffrée.
