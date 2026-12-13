@@ -3,6 +3,7 @@
 use crate::annotation::{FontKind, Fonts, Item, Kind, check_mark, cross_mark};
 use crate::document::{Document, OpenError};
 use crate::export;
+use crate::history::History;
 use crate::signature::{BLACK, BLUE, Dialog, Outcome, Signature};
 use chrono::{Datelike, Local};
 use eframe::egui::{
@@ -75,7 +76,7 @@ impl DateFormat {
 #[derive(Clone)]
 enum Pending {
     Close,
-    Open(Option<PathBuf>),
+    Open(PathBuf),
 }
 
 struct PasswordPrompt {
@@ -102,10 +103,7 @@ pub struct App {
     fonts: Fonts,
     doc: Option<Document>,
     items: Vec<Item>,
-    undo: Vec<Vec<Item>>,
-    redo: Vec<Vec<Item>>,
-    /// Dernière modification, pour regrouper les frappes d'une même saisie.
-    last_edit: Option<(u64, Instant)>,
+    history: History<Vec<Item>>,
     selected: Option<u64>,
     next_id: u64,
     tool: Tool,
@@ -143,9 +141,7 @@ impl App {
             fonts: Fonts::load(),
             doc: None,
             items: Vec::new(),
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
+            history: History::default(),
             selected: None,
             next_id: 1,
             tool: Tool::Select,
@@ -210,9 +206,7 @@ impl App {
                 }
                 self.doc = Some(doc);
                 self.items.clear();
-                self.undo.clear();
-                self.redo.clear();
-                self.last_edit = None;
+                self.history = History::default();
                 self.selected = None;
                 self.tool = Tool::Select;
                 self.dirty = false;
@@ -238,17 +232,17 @@ impl App {
     }
 
     /// Ouvre un fichier, ou le demande, après avoir protégé le travail en cours.
+    /// Le fichier est choisi d'abord : renoncer à ce choix ne touche pas au travail en cours.
     fn request_open(&mut self, ctx: &egui::Context, path: Option<PathBuf>) {
-        if self.dirty {
-            self.pending = Some(Pending::Open(path));
-            return;
-        }
         let path = path.or_else(|| {
             rfd::FileDialog::new()
                 .add_filter("Documents PDF", &["pdf"])
                 .pick_file()
         });
-        if let Some(path) = path {
+        let Some(path) = path else { return };
+        if self.dirty {
+            self.pending = Some(Pending::Open(path));
+        } else {
             self.open(ctx, path, "");
         }
     }
@@ -300,7 +294,11 @@ impl App {
             };
             let run = std::panic::AssertUnwindSafe(|| {
                 job.run(bytes, &password, &title, None, |page, total| {
-                    report(format!("Impression : page {page} sur {total}…"), false, true);
+                    report(
+                        format!("Impression : page {page} sur {total}…"),
+                        false,
+                        true,
+                    );
                 })
             });
             match std::panic::catch_unwind(run) {
@@ -346,31 +344,12 @@ impl App {
     /// À appeler avec l'état précédent une fois la modification faite.
     /// Les changements rapprochés d'un même élément forment une seule étape.
     fn record(&mut self, before: Vec<Item>, merge: Option<u64>) {
-        let now = Instant::now();
-        let same_edit = merge.is_some_and(|id| {
-            self.last_edit
-                .is_some_and(|(last, at)| last == id && now.duration_since(at).as_millis() < 1000)
-        });
-        if !same_edit {
-            self.undo.push(before);
-            if self.undo.len() > 100 {
-                self.undo.remove(0);
-            }
-        }
-        self.last_edit = merge.map(|id| (id, now));
-        self.redo.clear();
+        self.history.record(before, merge, Instant::now());
         self.dirty = true;
     }
 
     fn step(&mut self, backwards: bool) {
-        let (from, to) = if backwards {
-            (&mut self.undo, &mut self.redo)
-        } else {
-            (&mut self.redo, &mut self.undo)
-        };
-        if let Some(items) = from.pop() {
-            to.push(std::mem::replace(&mut self.items, items));
-            self.last_edit = None;
+        if self.history.step(&mut self.items, backwards) {
             self.dirty = true;
             if self.selected_index().is_none() {
                 self.selected = None;
@@ -399,7 +378,9 @@ impl App {
 
     /// Recopie l'élément au même endroit des autres pages (paraphe).
     fn copy_to_all_pages(&mut self, index: usize) {
-        let Some(doc) = &self.doc else { return };
+        let Some(doc) = self.doc.as_ref().filter(|doc| doc.pages.len() > 1) else {
+            return self.info("Le document n'a qu'une page.");
+        };
         let sizes: Vec<_> = doc.pages.iter().map(|p| [p.width, p.height]).collect();
         let before = self.items.clone();
         let source = self.items[index].clone();
@@ -659,19 +640,23 @@ impl App {
             });
             for (tool, label) in [(Tool::Check, "Coche"), (Tool::Cross, "Croix")] {
                 if ui.selectable_label(self.tool == tool, label).clicked() {
-                    self.tool = if self.tool == tool { Tool::Select } else { tool };
+                    self.tool = if self.tool == tool {
+                        Tool::Select
+                    } else {
+                        tool
+                    };
                 }
             }
             ui.separator();
             if ui
-                .add_enabled(!self.undo.is_empty(), egui::Button::new("Annuler"))
+                .add_enabled(self.history.can_undo(), egui::Button::new("Annuler"))
                 .on_hover_text("Ctrl+Z")
                 .clicked()
             {
                 self.step(true);
             }
             if ui
-                .add_enabled(!self.redo.is_empty(), egui::Button::new("Rétablir"))
+                .add_enabled(self.history.can_redo(), egui::Button::new("Rétablir"))
                 .on_hover_text("Ctrl+Y")
                 .clicked()
             {
@@ -856,7 +841,11 @@ impl App {
             for page in first..end {
                 let rect = rect_of(page);
                 let painter = ui.painter();
-                painter.rect_filled(rect.translate(Vec2::splat(2.0)), 0.0, Color32::from_black_alpha(50));
+                painter.rect_filled(
+                    rect.translate(Vec2::splat(2.0)),
+                    0.0,
+                    Color32::from_black_alpha(50),
+                );
                 painter.rect_filled(rect, 0.0, Color32::WHITE);
                 if let Some((_, texture)) = self.page_textures.get(&page) {
                     painter.image(texture.id(), rect, UV, Color32::WHITE);
@@ -958,7 +947,13 @@ impl App {
                 let at = (pointer - rect.min) / self.zoom;
                 item.page = page;
                 // Le texte part du pointeur ; le reste est centré dessus.
-                let typed = matches!(&item.kind, Kind::Text { font: FontKind::Sans, .. });
+                let typed = matches!(
+                    &item.kind,
+                    Kind::Text {
+                        font: FontKind::Sans,
+                        ..
+                    }
+                );
                 let shift = if typed { 0.0 } else { 0.5 };
                 item.pos = [at.x - item.size[0] * shift, at.y - item.size[1] * 0.5];
                 keep_inside(&mut item, size);
@@ -1041,8 +1036,7 @@ impl App {
             egui::Modal::new(Id::unique("mot de passe")).show(ctx, |ui| {
                 ui.heading("PDF protégé");
                 ui.label(format!("Mot de passe de {} :", file_name(&prompt.path)));
-                let field =
-                    ui.add(egui::TextEdit::singleline(&mut prompt.password).password(true));
+                let field = ui.add(egui::TextEdit::singleline(&mut prompt.password).password(true));
                 submit = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if !submit {
                     field.request_focus();
@@ -1082,13 +1076,14 @@ impl App {
             }
             if proceed {
                 self.pending = None;
-                self.dirty = false;
                 match pending {
                     Pending::Close => {
+                        self.dirty = false;
                         self.closing = true;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
-                    Pending::Open(path) => self.request_open(ctx, path),
+                    // Si le fichier ne s'ouvre pas, le travail en cours reste protégé.
+                    Pending::Open(path) => self.open(ctx, path, ""),
                 }
             }
         }
@@ -1132,6 +1127,10 @@ impl eframe::App for App {
         let selected = self.selected;
         self.items
             .retain(|item| Some(item.id) == selected || !is_blank(item));
+        // Libère les images des éléments supprimés (0 : aperçu de l'outil actif).
+        let items = &self.items;
+        self.item_textures
+            .retain(|id, _| *id == 0 || items.iter().any(|item| item.id == *id));
 
         egui::Panel::top("outils").show(ui, |ui| {
             ui.add_space(3.0);
@@ -1144,9 +1143,13 @@ impl eframe::App for App {
                     ui.horizontal(|ui| {
                         ui.set_min_height(PROPERTIES_HEIGHT);
                         if self.tool == Tool::Select {
-                            ui.weak("Cliquez sur un élément ajouté pour le déplacer ou le modifier.");
+                            ui.weak(
+                                "Cliquez sur un élément ajouté pour le déplacer ou le modifier.",
+                            );
                         } else {
-                            ui.label("Cliquez dans la page pour poser l'élément. Échap pour annuler.");
+                            ui.label(
+                                "Cliquez dans la page pour poser l'élément. Échap pour annuler.",
+                            );
                         }
                     });
                 }
@@ -1228,9 +1231,8 @@ fn item_rect(item: &Item, page: Rect, zoom: f32) -> Rect {
 
 /// Garde l'élément dans la page (calé en haut à gauche s'il est trop grand).
 fn keep_inside(item: &mut Item, page: [f32; 2]) {
-    for axis in 0..2 {
-        let limit = (page[axis] - item.size[axis]).max(0.0);
-        item.pos[axis] = item.pos[axis].clamp(0.0, limit);
+    for ((pos, size), page) in item.pos.iter_mut().zip(item.size).zip(page) {
+        *pos = pos.clamp(0.0, (page - size).max(0.0));
     }
 }
 

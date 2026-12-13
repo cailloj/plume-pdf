@@ -7,7 +7,9 @@
 use crate::annotation::{FontKind, Fonts, Item, Kind, Picture};
 use crate::document::PageInfo;
 use hayro::kurbo::{BezPath, PathEl, Point};
-use lopdf::{Dictionary, Document, IncrementalDocument, LoadOptions, Object, ObjectId, Stream, dictionary};
+use lopdf::{
+    Dictionary, Document, IncrementalDocument, LoadOptions, Object, ObjectId, Stream, dictionary,
+};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -23,7 +25,6 @@ pub fn export(
     items: &[Item],
     fonts: &Fonts,
 ) -> Result<Vec<u8>, String> {
-    
     let read = |data: &[u8]| {
         let options = if password.is_empty() {
             LoadOptions::default()
@@ -217,10 +218,18 @@ fn add_picture(doc: &mut Document, picture: &Picture) -> ObjectId {
             "BitsPerComponent" => 8,
         }
     };
-    let alpha: Vec<u8> = picture.rgba.chunks_exact(4).map(|p| p[3]).collect();
+    let alpha: Vec<u8> = picture
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| p[3])
+        .collect();
     let rgb: Vec<u8> = picture
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|p| [p[0], p[1], p[2]])
         .collect();
     let mask = add_stream(doc, dict("DeviceGray"), alpha);
@@ -232,8 +241,7 @@ fn add_picture(doc: &mut Document, picture: &Picture) -> ObjectId {
 /// Encode en WinAnsi, ou `None` si un caractère n'y existe pas
 /// (le texte est alors tracé sous forme de contours).
 fn win_ansi(text: &str) -> Option<Vec<u8>> {
-    const HIGH: &str =
-        "€\u{0}‚ƒ„…†‡ˆ‰Š‹Œ\u{0}Ž\u{0}\u{0}‘’“”•–—˜™š›œ\u{0}žŸ";
+    const HIGH: &str = "€\u{0}‚ƒ„…†‡ˆ‰Š‹Œ\u{0}Ž\u{0}\u{0}‘’“”•–—˜™š›œ\u{0}žŸ";
     text.chars()
         .map(|c| match c {
             '\n' => Some(b'\n'),
@@ -324,7 +332,7 @@ mod tests {
     /// Boîte (en points) des pixels satisfaisant le critère.
     fn bounds((size, rgba): &Bitmap, test: impl Fn(&[u8]) -> bool) -> Option<[f32; 4]> {
         let mut found: Option<[f32; 4]> = None;
-        for (i, pixel) in rgba.chunks_exact(4).enumerate() {
+        for (i, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
             if test(pixel) {
                 let (x, y) = ((i % size[0]) as f32 / 2.0, (i / size[0]) as f32 / 2.0);
                 let b = found.get_or_insert([x, y, x, y]);
@@ -383,12 +391,7 @@ mod tests {
     #[test]
     fn le_contenu_existant_reste_visible() {
         let source = sample(0, false);
-        let items = [item(
-            check_mark(),
-            [200.0, 10.0],
-            [20.0, 20.0],
-            [255, 0, 0],
-        )];
+        let items = [item(check_mark(), [200.0, 10.0], [20.0, 20.0], [255, 0, 0])];
         let out = export(&source, "", &pages(&source), &items, &Fonts::load()).unwrap();
         let dark = |p: &[u8]| p[0] < 90 && p[1] < 90 && p[2] < 90;
         let before = bounds(&render(&source, "", 0), dark);
@@ -452,8 +455,9 @@ mod tests {
         near(bounds(&image, blue), [101.0, 21.0, 119.0, 39.0], 2.0);
     }
 
-    #[test]
-    fn un_pdf_protege_reste_protege() {
+    /// PDF chiffré ; un mot de passe d'ouverture vide donne un PDF qui s'ouvre
+    /// sans rien demander mais dont la modification est restreinte.
+    fn encrypted(user_password: &str) -> Vec<u8> {
         use lopdf::{EncryptionState, EncryptionVersion, Permissions};
         let mut doc = Document::load_mem(&sample(0, false)).unwrap();
         let id = Object::string_literal("0123456789abcdef");
@@ -461,20 +465,39 @@ mod tests {
         let state = EncryptionState::try_from(EncryptionVersion::V2 {
             document: &doc,
             owner_password: "chef",
-            user_password: "secret",
+            user_password,
             key_length: 128,
-            permissions: Permissions::all(),
+            permissions: Permissions::PRINTABLE,
         })
         .unwrap();
         doc.encrypt(&state).unwrap();
         let mut source = Vec::new();
         doc.save_to(&mut source).unwrap();
+        source
+    }
+
+    #[test]
+    fn un_pdf_a_modification_restreinte_s_enregistre() {
+        let source = encrypted("");
+        let infos = page_infos(&open(&source, ""));
+        let items = [item(check_mark(), [20.0, 20.0], [20.0, 20.0], [255, 0, 0])];
+        let out = export(&source, "", &infos, &items, &Fonts::load()).unwrap();
+        assert!(out.starts_with(&source), "l'original doit être conservé");
+        assert!(bounds(&render(&out, "", 0), red).is_some());
+    }
+
+    #[test]
+    fn un_pdf_protege_reste_protege() {
+        let source = encrypted("secret");
         assert!(load(Arc::new(source.clone()), "").is_err());
 
         let infos = page_infos(&open(&source, "secret"));
         let items = [item(check_mark(), [20.0, 20.0], [20.0, 20.0], [255, 0, 0])];
         let out = export(&source, "secret", &infos, &items, &Fonts::load()).unwrap();
-        assert!(load(Arc::new(out.clone()), "").is_err(), "protection perdue");
+        assert!(
+            load(Arc::new(out.clone()), "").is_err(),
+            "protection perdue"
+        );
         assert!(bounds(&render(&out, "secret", 0), red).is_some());
     }
 }

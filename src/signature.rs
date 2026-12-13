@@ -206,7 +206,7 @@ fn remove_paper(picture: &Picture) -> Option<Picture> {
     let mut rgba = picture.rgba.clone();
     let width = picture.width as usize;
     let (mut left, mut top, mut right, mut bottom) = (usize::MAX, usize::MAX, 0, 0);
-    for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+    for (i, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         // L'encre, même colorée, a toujours au moins un canal sombre.
         let darkest = pixel[0].min(pixel[1]).min(pixel[2]) as f32;
         let opacity = ((215.0 - darkest) / 75.0).clamp(0.0, 1.0);
@@ -435,9 +435,9 @@ impl Dialog {
             self.imported = picture.map(|picture| {
                 let size = [picture.width as usize, picture.height as usize];
                 let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
-                let texture =
-                    ui.ctx()
-                        .load_texture("import", image, egui::TextureOptions::LINEAR);
+                let texture = ui
+                    .ctx()
+                    .load_texture("import", image, egui::TextureOptions::LINEAR);
                 (Signature::from_picture(picture), texture)
             });
             if self.imported.is_none() {
@@ -455,7 +455,10 @@ impl Dialog {
 fn paint_centered(ui: &egui::Ui, texture: &egui::TextureHandle, rect: Rect) {
     let inner = rect.shrink(8.0);
     let size = texture.resolution_vec2();
-    let fitted = size * (inner.width() / size.x).min(inner.height() / size.y).min(1.0);
+    let fitted = size
+        * (inner.width() / size.x)
+            .min(inner.height() / size.y)
+            .min(1.0);
     ui.painter().image(
         texture.id(),
         Rect::from_center_size(inner.center(), fitted),

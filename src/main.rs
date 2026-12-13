@@ -5,6 +5,7 @@ mod annotation;
 mod app;
 mod document;
 mod export;
+mod history;
 #[cfg(windows)]
 mod print;
 mod signature;
@@ -16,7 +17,7 @@ fn main() -> eframe::Result {
         .expect("icône intégrée valide");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Lecteur PDF")
+            .with_title(concat!("Lecteur PDF ", env!("CARGO_PKG_VERSION")))
             .with_inner_size([1280.0, 850.0])
             .with_min_inner_size([640.0, 400.0])
             .with_icon(icon),

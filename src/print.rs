@@ -135,9 +135,8 @@ impl Job {
             let image = Dib::new(size, &rgba, place.rotated);
             drop(rgba);
             // SAFETY: `dc` est valide et le document est commencé.
-            let printed = unsafe {
-                StartPage(dc) > 0 && image.draw(dc, place.rect) && EndPage(dc) > 0
-            };
+            let printed =
+                unsafe { StartPage(dc) > 0 && image.draw(dc, place.rect) && EndPage(dc) > 0 };
             if !printed {
                 // SAFETY: idem ; met fin au document commencé.
                 unsafe { AbortDoc(dc) };
@@ -192,8 +191,14 @@ impl Sheet {
             self.area[1] / self.dpi[1] * 72.0,
         ];
         let rotated = (width > height) != (available[0] > available[1]) && width != height;
-        let page = if rotated { [height, width] } else { [width, height] };
-        let zoom = (available[0] / page[0]).min(available[1] / page[1]).min(1.0);
+        let page = if rotated {
+            [height, width]
+        } else {
+            [width, height]
+        };
+        let zoom = (available[0] / page[0])
+            .min(available[1] / page[1])
+            .min(1.0);
         let mut rect = [0; 4];
         for axis in 0..2 {
             let length = (page[axis] * zoom / 72.0 * self.dpi[axis]).min(self.area[axis]);
@@ -202,7 +207,11 @@ impl Sheet {
             rect[axis] = start.round() as i32;
             rect[axis + 2] = length.round().max(1.0) as i32;
         }
-        Placement { zoom, rotated, rect }
+        Placement {
+            zoom,
+            rotated,
+            rect,
+        }
     }
 }
 
@@ -220,11 +229,16 @@ impl Dib {
         let mut pixels = vec![255; stride * height];
         for (row, line) in pixels.chunks_exact_mut(stride).enumerate() {
             let y = height - 1 - row;
-            for (x, out) in line[..width * 3].chunks_exact_mut(3).enumerate() {
+            for (x, out) in line[..width * 3]
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
                 // Quart de tour dans le sens horaire.
                 let (sx, sy) = if rotated { (y, h - 1 - x) } else { (x, y) };
                 let at = (sy * w + sx) * 4;
-                out.copy_from_slice(&[rgba[at + 2], rgba[at + 1], rgba[at]]);
+                *out = [rgba[at + 2], rgba[at + 1], rgba[at]];
             }
         }
         Self {

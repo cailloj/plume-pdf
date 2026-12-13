@@ -14,6 +14,14 @@ Lecteur PDF léger écrit en Rust : un seul exécutable, sans DLL ni connexion I
 La signature est **visuelle** (comme une signature manuscrite scannée). Ce n'est pas une
 signature électronique avec certificat.
 
+## Installer
+
+Chaque version publiée sur GitHub (onglet *Releases*) contient `lecteur-pdf.exe`.
+Copiez-le dans un dossier qui ne bougera pas, par exemple `%USERPROFILE%\LecteurPDF`,
+puis, pour en faire le lecteur par défaut : clic droit sur un PDF, *Ouvrir avec*,
+*Choisir une autre application*, *Rechercher une application sur ce PC*, et cochez
+*Toujours utiliser cette application*.
+
 ## Compiler
 
 ```
@@ -21,7 +29,22 @@ cargo build --release
 ```
 
 L'exécutable se trouve dans `target/release/lecteur-pdf.exe`. Si la mémoire manque
-pendant la compilation, ajouter `-j2`. Les tests se lancent avec `cargo test`.
+pendant la compilation (machine de 8 Go), ajouter `-j1`.
+
+Avant d'envoyer une modification :
+
+```
+cargo fmt
+cargo clippy --release --all-targets -- -D warnings
+cargo test --release
+```
+
+GitHub refait ces trois vérifications à chaque envoi. Pour publier une version :
+augmenter `version` dans `Cargo.toml`, compléter `CHANGELOG.md`, puis
+`git tag v0.2.0 && git push --tags` : l'exécutable est joint automatiquement.
+
+Un essai réel d'impression vers « Microsoft Print to PDF » existe aussi, à lancer à la main :
+`PDF_SOURCE=entree.pdf PDF_SORTIE=C:\chemin\sortie.pdf cargo test --release -- --ignored impression`.
 
 ## Raccourcis
 
@@ -45,8 +68,16 @@ pendant la compilation, ajouter `-j2`. Les tests se lancent avec `cargo test`.
 | `src/app.rs` | Interface |
 | `src/document.rs` | Ouverture et rendu des pages (fil séparé) |
 | `src/annotation.rs` | Éléments ajoutés et leurs tracés |
+| `src/history.rs` | Annuler / rétablir |
 | `src/signature.rs` | Création et mémorisation de la signature |
 | `src/export.rs` | Écriture dans le PDF |
 | `src/print.rs` | Impression (Windows) |
 
-La signature mémorisée est dans `%APPDATA%\LecteurPDF`, non chiffrée.
+## Limites connues
+
+- Pas encore de recherche ni de copie de texte.
+- Pas de remplissage des champs de formulaire : on écrit par-dessus, comme sur papier.
+- Les pages sont imprimées en images à 300 points par pouce au plus.
+- La signature mémorisée est dans `%APPDATA%\LecteurPDF`, non chiffrée : toute
+  personne ayant accès à votre session Windows peut la copier. Décochez
+  « Mémoriser sur cet ordinateur » sur un poste partagé.
