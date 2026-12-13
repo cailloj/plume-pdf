@@ -9,6 +9,7 @@
 - « Copier le texte de la page ».
 - Le texte des PDF numérisés avec reconnaissance de caractères (OCR) est
   aussi trouvé.
+- Vérifications sur GitHub avec une version de Rust fixée (1.100.0).
 
 ## 0.2.0
 

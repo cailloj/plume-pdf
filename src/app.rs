@@ -1119,7 +1119,7 @@ impl App {
                     .collect(),
             );
 
-            for page in first..end {
+            for (page, info) in doc.pages.iter().enumerate().take(end).skip(first) {
                 let rect = rect_of(page);
                 let painter = ui.painter();
                 painter.rect_filled(
@@ -1132,7 +1132,7 @@ impl App {
                     painter.image(texture.id(), rect, UV, Color32::WHITE);
                 }
                 self.paint_highlights(ui, page, rect);
-                let size = [doc.pages[page].width, doc.pages[page].height];
+                let size = [info.width, info.height];
                 self.page_items(ui, page, rect, size, scale);
             }
         });

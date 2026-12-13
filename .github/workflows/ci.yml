@@ -18,10 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Version de Rust fixée : une nouvelle version (et ses nouvelles règles
+      # Clippy) ne doit pas bloquer une publication sans prévenir. La monter
+      # ici, volontairement, après l'avoir essayée.
       - name: Outils Rust
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup default stable
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.100.0
 
       - name: Cache de compilation
         uses: actions/cache@v4
