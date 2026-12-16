@@ -1,6 +1,6 @@
 # Historique des versions
 
-## Non publié
+## 0.5.0
 
 - L'application s'appelle désormais **Plume PDF**, nom réservé sur le
   Microsoft Store. L'exécutable devient `plume-pdf.exe` ; la signature
@@ -8,6 +8,7 @@
 - Paquet MSIX pour le Microsoft Store, fabriqué par GitHub à chaque envoi,
   avec ses logos et l'association aux fichiers PDF.
 - Licence MIT et politique de confidentialité.
+- Intégration continue sur les versions récentes des actions GitHub (Node 24).
 - L'exécutable indique son éditeur, sa description et son copyright
   (Propriétés, onglet Détails).
 

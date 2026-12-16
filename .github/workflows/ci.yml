@@ -16,7 +16,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Version de Rust fixée : une nouvelle version (et ses nouvelles règles
       # Clippy) ne doit pas bloquer une publication sans prévenir. La monter
@@ -27,7 +27,7 @@ jobs:
           rustup default 1.100.0
 
       - name: Cache de compilation
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -48,7 +48,7 @@ jobs:
       - name: Exécutable
         run: cargo build --release --locked
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: plume-pdf
           path: target/release/plume-pdf.exe
@@ -58,7 +58,7 @@ jobs:
       - name: Paquet MSIX (Microsoft Store)
         run: ./packaging/msix.ps1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: plume-pdf-msix
           path: plume-pdf.msix
@@ -70,7 +70,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: plume-pdf
       - name: Publier la version

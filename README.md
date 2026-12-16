@@ -18,7 +18,12 @@ signature électronique avec certificat.
 
 ## Installer
 
-Chaque version publiée sur GitHub (onglet *Releases*) contient `plume-pdf.exe`.
+Le plus simple : [Plume PDF sur le Microsoft Store](https://apps.microsoft.com/detail/9MZMTCHZS0ST)
+(gratuit, signé par Microsoft, mises à jour automatiques). Le Store installe
+aussi l'association aux fichiers PDF : il suffit ensuite de choisir Plume PDF
+comme application par défaut.
+
+Sinon, chaque version publiée sur GitHub (onglet *Releases*) contient `plume-pdf.exe`.
 Copiez-le dans un dossier qui ne bougera pas, par exemple `%USERPROFILE%\PlumePDF`,
 puis, pour en faire le lecteur par défaut : clic droit sur un PDF, *Ouvrir avec*,
 *Choisir une autre application*, *Rechercher une application sur ce PC*, et cochez
