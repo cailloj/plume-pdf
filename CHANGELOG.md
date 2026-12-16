@@ -2,6 +2,9 @@
 
 ## Non publié
 
+- L'application s'appelle désormais **Plume PDF**, nom réservé sur le
+  Microsoft Store. Le fichier reste `lecteur-pdf.exe` et la signature
+  mémorisée est conservée.
 - Paquet MSIX pour le Microsoft Store, fabriqué par GitHub à chaque envoi,
   avec ses logos et l'association aux fichiers PDF.
 - Licence MIT et politique de confidentialité.

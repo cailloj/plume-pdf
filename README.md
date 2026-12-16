@@ -1,4 +1,4 @@
-# Lecteur PDF
+# Plume PDF
 
 Lecteur PDF léger écrit en Rust : un seul exécutable, sans DLL ni connexion Internet.
 

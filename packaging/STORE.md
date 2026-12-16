@@ -1,4 +1,4 @@
-# Publier Lecteur PDF sur le Microsoft Store
+# Publier Plume PDF sur le Microsoft Store
 
 Le Store vérifie le paquet puis le **signe lui-même** : pas de certificat à acheter,
 pas d'alerte SmartScreen, et les mises à jour arrivent automatiquement chez les
@@ -10,15 +10,12 @@ utilisateurs.
    avec un compte Microsoft. Une vérification d'identité est demandée (pièce
    d'identité et selfie, quelques jours au plus).
 2. Dans l'Espace partenaires (<https://partner.microsoft.com/dashboard>), *Applications
-   et jeux*, *Nouveau produit*, *Application MSIX ou PWA* : **réserver le nom**.
-   « Lecteur PDF » est probablement déjà pris ; essayer par exemple « Lecteur PDF
-   Léger » ou un nom propre à vous. Le nom affiché dans le manifeste
-   (`DisplayName`) doit être identique au nom réservé.
-3. Dans *Gestion du produit*, *Identité du produit*, recopier dans
-   [AppxManifest.xml](AppxManifest.xml) les trois valeurs marquées **IDENTITÉ** :
-   - `Package/Identity/Name`
-   - `Package/Identity/Publisher` (de la forme `CN=XXXXXXXX-XXXX-…`)
-   - `Package/Properties/PublisherDisplayName`
+   et jeux*, *Nouveau produit*, *Application MSIX ou PWA* : réserver le nom.
+   **Fait : « Plume PDF »**, Store ID `9MZMTCHZS0ST`. Le nom affiché dans le
+   manifeste (`DisplayName`) doit rester identique au nom réservé. Une réservation
+   non utilisée pendant trois mois est perdue.
+3. Recopier dans [AppxManifest.xml](AppxManifest.xml) les trois valeurs de
+   *Gestion du produit*, *Identité du produit* (marquées **IDENTITÉ**). **Fait.**
 4. Rendre le dépôt GitHub **public** : la politique de confidentialité
    ([PRIVACY.md](../PRIVACY.md)) doit avoir une adresse accessible à tous.
 
@@ -48,7 +45,7 @@ téléverse dans l'Espace partenaires.
 
 ### Description
 
-> Lecteur PDF léger et rapide : il ouvre en moins d'une seconde des documents
+> Plume PDF, un lecteur PDF léger et rapide : il ouvre en moins d'une seconde des documents
 > qui font patienter d'autres lecteurs.
 >
 > - Lire : défilement continu, zoom, recherche (sans tenir compte des majuscules ni
@@ -74,7 +71,7 @@ la fenêtre de signature, une page signée et datée.
 
 ### Justification de runFullTrust (notes pour la certification)
 
-> Lecteur PDF est une application de bureau Win32 écrite en Rust, empaquetée en
+> Plume PDF est une application de bureau Win32 écrite en Rust, empaquetée en
 > MSIX. La capacité runFullTrust est nécessaire au lancement de toute application
 > Win32 empaquetée. L'application n'utilise aucune connexion réseau ; elle lit les
 > PDF ouverts par l'utilisateur, écrit ceux qu'il enregistre, et imprime par la

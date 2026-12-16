@@ -233,9 +233,7 @@ impl App {
         match Document::open(path.clone(), password, move || repaint.request_repaint()) {
             Ok(doc) => {
                 let name = file_name(&doc.path);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
-                    "{name} – Lecteur PDF"
-                )));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{name} – Plume PDF")));
                 if doc.digitally_signed {
                     self.info(
                         "Ce PDF porte déjà une signature électronique : tout ajout la fera \

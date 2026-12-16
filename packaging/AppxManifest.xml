@@ -2,11 +2,9 @@
 <!--
   Manifeste du paquet MSIX pour le Microsoft Store.
 
-  Après avoir réservé le nom de l'application dans l'Espace partenaires
-  (Partner Center, rubrique « Identité du produit »), remplacer les trois
-  valeurs marquées IDENTITÉ par celles qu'il affiche :
-    Package/Identity/Name, Package/Identity/Publisher,
-    Package/Properties/PublisherDisplayName.
+  Les valeurs marquées IDENTITÉ viennent de l'Espace partenaires (Partner
+  Center), rubrique « Identité du produit » de Plume PDF : ne pas les modifier,
+  sinon le Store refuse le paquet.
   La version (__VERSION__) est remplie par packaging/msix.ps1 depuis Cargo.toml.
 -->
 <Package
@@ -18,13 +16,13 @@
 
   <!-- IDENTITÉ : Name et Publisher -->
   <Identity
-    Name="cailloj.LecteurPDF"
-    Publisher="CN=cailloj"
+    Name="cailloj.PlumePDF"
+    Publisher="CN=48FFD65E-1EFD-452D-BAF4-2ACE1F00D192"
     Version="__VERSION__"
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Lecteur PDF</DisplayName>
+    <DisplayName>Plume PDF</DisplayName>
     <!-- IDENTITÉ : PublisherDisplayName -->
     <PublisherDisplayName>cailloj</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
@@ -39,9 +37,9 @@
   </Resources>
 
   <Applications>
-    <Application Id="LecteurPDF" Executable="lecteur-pdf.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="PlumePDF" Executable="lecteur-pdf.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Lecteur PDF"
+        DisplayName="Plume PDF"
         Description="Lire, signer, dater et imprimer des PDF."
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"

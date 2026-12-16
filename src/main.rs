@@ -19,7 +19,7 @@ fn main() -> eframe::Result {
         .expect("icône intégrée valide");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(concat!("Lecteur PDF ", env!("CARGO_PKG_VERSION")))
+            .with_title(concat!("Plume PDF ", env!("CARGO_PKG_VERSION")))
             .with_inner_size([1280.0, 850.0])
             .with_min_inner_size([960.0, 520.0])
             .with_icon(icon),
@@ -28,7 +28,7 @@ fn main() -> eframe::Result {
     // Permet « Ouvrir avec… » et l'association des fichiers .pdf.
     let file = std::env::args_os().nth(1).map(Into::into);
     eframe::run_native(
-        "Lecteur PDF",
+        "Plume PDF",
         options,
         Box::new(|cc| Ok(Box::new(app::App::new(cc, file)))),
     )

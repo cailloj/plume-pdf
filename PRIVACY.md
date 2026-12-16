@@ -1,8 +1,8 @@
-# Politique de confidentialité de Lecteur PDF
+# Politique de confidentialité de Plume PDF
 
 *Dernière mise à jour : 16 décembre 2026*
 
-Lecteur PDF ne collecte, ne transmet et ne vend aucune donnée personnelle.
+Plume PDF ne collecte, ne transmet et ne vend aucune donnée personnelle.
 
 - **Aucune connexion Internet.** L'application ne contacte aucun serveur : pas de
   compte, pas de statistiques d'utilisation, pas de publicité, pas de mise à jour
