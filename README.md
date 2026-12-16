@@ -24,6 +24,9 @@ puis, pour en faire le lecteur par défaut : clic droit sur un PDF, *Ouvrir avec
 *Choisir une autre application*, *Rechercher une application sur ce PC*, et cochez
 *Toujours utiliser cette application*.
 
+La publication sur le Microsoft Store (paquet signé par Microsoft, sans alerte de
+Windows) est décrite dans [packaging/STORE.md](packaging/STORE.md).
+
 ## Compiler
 
 ```
@@ -88,3 +91,8 @@ Un essai réel d'impression vers « Microsoft Print to PDF » existe aussi, à l
 - La signature mémorisée est dans `%APPDATA%\LecteurPDF`, non chiffrée : toute
   personne ayant accès à votre session Windows peut la copier. Décochez
   « Mémoriser sur cet ordinateur » sur un poste partagé.
+
+## Licence
+
+[MIT](LICENSE). [Politique de confidentialité](PRIVACY.md) : aucune donnée ne quitte
+votre ordinateur.

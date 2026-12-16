@@ -1,5 +1,13 @@
 # Historique des versions
 
+## Non publié
+
+- Paquet MSIX pour le Microsoft Store, fabriqué par GitHub à chaque envoi,
+  avec ses logos et l'association aux fichiers PDF.
+- Licence MIT et politique de confidentialité.
+- L'exécutable indique son éditeur, sa description et son copyright
+  (Propriétés, onglet Détails).
+
 ## 0.4.0
 
 - Nouvelle apparence, plus sobre : police du système (Segoe UI), gris

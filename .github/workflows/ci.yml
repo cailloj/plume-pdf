@@ -53,6 +53,16 @@ jobs:
           name: lecteur-pdf
           path: target/release/lecteur-pdf.exe
 
+      # Paquet pour le Microsoft Store, non signé : le Store le signe après
+      # validation. À téléverser dans l'Espace partenaires, pas à installer.
+      - name: Paquet MSIX (Microsoft Store)
+        run: ./packaging/msix.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lecteur-pdf-msix
+          path: lecteur-pdf.msix
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: windows
