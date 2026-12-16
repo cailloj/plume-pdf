@@ -17,4 +17,4 @@ Plume PDF ne collecte, ne transmet et ne vend aucune donnée personnelle.
 - **Impression.** L'impression passe par la boîte de dialogue standard de Windows
   et l'imprimante que vous choisissez.
 
-Questions : ouvrez une demande sur <https://github.com/cailloj/lecteur-pdf/issues>.
+Questions : ouvrez une demande sur <https://github.com/cailloj/plume-pdf/issues>.

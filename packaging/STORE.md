@@ -37,7 +37,7 @@ téléverse dans l'Espace partenaires.
 | Rubrique | Quoi mettre |
 |---|---|
 | Tarification et disponibilité | Gratuit ; marchés : tous, ou France et pays francophones |
-| Propriétés | Catégorie *Productivité* ; politique de confidentialité : `https://github.com/cailloj/lecteur-pdf/blob/main/PRIVACY.md` |
+| Propriétés | Catégorie *Productivité* ; politique de confidentialité : `https://github.com/cailloj/plume-pdf/blob/main/PRIVACY.md` |
 | Classification par âge | Questionnaire : aucun contenu sensible, aucun échange entre utilisateurs → 3+ |
 | Paquets | Téléverser `plume-pdf.msix` |
 | Fiche Store (français) | Description et captures ci-dessous |
