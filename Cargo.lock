@@ -1318,21 +1318,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lecteur-pdf"
-version = "0.4.0"
-dependencies = [
- "chrono",
- "eframe",
- "hayro",
- "image",
- "lopdf",
- "rfd",
- "ttf-parser",
- "windows-sys 0.61.2",
- "winresource",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2005,6 +1990,21 @@ name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
+
+[[package]]
+name = "plume-pdf"
+version = "0.4.0"
+dependencies = [
+ "chrono",
+ "eframe",
+ "hayro",
+ "image",
+ "lopdf",
+ "rfd",
+ "ttf-parser",
+ "windows-sys 0.61.2",
+ "winresource",
+]
 
 [[package]]
 name = "png"

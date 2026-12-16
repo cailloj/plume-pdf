@@ -37,7 +37,7 @@
   </Resources>
 
   <Applications>
-    <Application Id="PlumePDF" Executable="lecteur-pdf.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="PlumePDF" Executable="plume-pdf.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="Plume PDF"
         Description="Lire, signer, dater et imprimer des PDF."

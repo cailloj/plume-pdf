@@ -22,8 +22,8 @@ utilisateurs.
 ## 2. À chaque version : le paquet
 
 Chaque envoi sur GitHub fabrique le paquet. Dans l'onglet *Actions*, ouvrir la
-dernière exécution réussie et télécharger l'artefact **lecteur-pdf-msix** (un zip
-contenant `lecteur-pdf.msix`).
+dernière exécution réussie et télécharger l'artefact **plume-pdf-msix** (un zip
+contenant `plume-pdf.msix`).
 
 Le numéro de version vient de `Cargo.toml` (0.4.0 donne 0.4.0.0). Le Store refuse
 un paquet dont la version n'augmente pas : monter la version avant chaque nouvelle
@@ -39,7 +39,7 @@ téléverse dans l'Espace partenaires.
 | Tarification et disponibilité | Gratuit ; marchés : tous, ou France et pays francophones |
 | Propriétés | Catégorie *Productivité* ; politique de confidentialité : `https://github.com/cailloj/lecteur-pdf/blob/main/PRIVACY.md` |
 | Classification par âge | Questionnaire : aucun contenu sensible, aucun échange entre utilisateurs → 3+ |
-| Paquets | Téléverser `lecteur-pdf.msix` |
+| Paquets | Téléverser `plume-pdf.msix` |
 | Fiche Store (français) | Description et captures ci-dessous |
 | Notes pour la certification | Texte *runFullTrust* ci-dessous |
 

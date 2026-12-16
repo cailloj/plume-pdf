@@ -50,8 +50,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: lecteur-pdf
-          path: target/release/lecteur-pdf.exe
+          name: plume-pdf
+          path: target/release/plume-pdf.exe
 
       # Paquet pour le Microsoft Store, non signé : le Store le signe après
       # validation. À téléverser dans l'Espace partenaires, pas à installer.
@@ -60,8 +60,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: lecteur-pdf-msix
-          path: lecteur-pdf.msix
+          name: plume-pdf-msix
+          path: plume-pdf.msix
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -72,10 +72,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: lecteur-pdf
+          name: plume-pdf
       - name: Publier la version
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME" lecteur-pdf.exe
+          gh release create "$GITHUB_REF_NAME" plume-pdf.exe
           --repo "$GITHUB_REPOSITORY" --title "Plume PDF $GITHUB_REF_NAME" --generate-notes

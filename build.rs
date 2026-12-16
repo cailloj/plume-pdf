@@ -10,7 +10,7 @@ fn main() {
             .set("FileDescription", "Plume PDF")
             .set("ProductName", "Plume PDF")
             .set("LegalCopyright", "© 2026 cailloj. Licence MIT.")
-            .set("OriginalFilename", "lecteur-pdf.exe")
+            .set("OriginalFilename", "plume-pdf.exe")
             .compile()
             .expect("intégration de l'icône et de la fiche impossible");
     }

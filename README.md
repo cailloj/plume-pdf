@@ -18,8 +18,8 @@ signature électronique avec certificat.
 
 ## Installer
 
-Chaque version publiée sur GitHub (onglet *Releases*) contient `lecteur-pdf.exe`.
-Copiez-le dans un dossier qui ne bougera pas, par exemple `%USERPROFILE%\LecteurPDF`,
+Chaque version publiée sur GitHub (onglet *Releases*) contient `plume-pdf.exe`.
+Copiez-le dans un dossier qui ne bougera pas, par exemple `%USERPROFILE%\PlumePDF`,
 puis, pour en faire le lecteur par défaut : clic droit sur un PDF, *Ouvrir avec*,
 *Choisir une autre application*, *Rechercher une application sur ce PC*, et cochez
 *Toujours utiliser cette application*.
@@ -33,7 +33,7 @@ Windows) est décrite dans [packaging/STORE.md](packaging/STORE.md).
 cargo build --release
 ```
 
-L'exécutable se trouve dans `target/release/lecteur-pdf.exe`. Si la mémoire manque
+L'exécutable se trouve dans `target/release/plume-pdf.exe`. Si la mémoire manque
 pendant la compilation (machine de 8 Go), ajouter `-j1`.
 
 Avant d'envoyer une modification :
