@@ -5,6 +5,7 @@ mod annotation;
 mod app;
 mod document;
 mod export;
+mod form;
 mod history;
 #[cfg(windows)]
 mod print;
@@ -30,6 +31,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Plume PDF",
         options,
-        Box::new(|cc| Ok(Box::new(app::App::new(cc, file)))),
+        Box::new(|cc| Ok(Box::new(app::App::new(&cc.egui_ctx, file)))),
     )
 }

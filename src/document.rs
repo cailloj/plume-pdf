@@ -1,7 +1,10 @@
 //! Ouverture d'un PDF et rendu des pages dans un fil d'exécution séparé.
 
+use crate::export;
+use crate::form::Form;
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_interpret::util::TransformExt;
+use hayro::hayro_syntax::object::Dict;
 use hayro::hayro_syntax::{LoadPdfError, Pdf};
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
@@ -9,7 +12,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 /// Nombre maximal de pixels d'une page rendue (borne la mémoire aux forts zooms).
 const MAX_PIXELS: f32 = 24_000_000.0;
@@ -38,13 +41,15 @@ pub struct Document {
     /// Le fichier contient déjà une signature numérique (certificat).
     pub digitally_signed: bool,
     pub renderer: Renderer,
+    /// Champs à remplir, lus en arrière-plan ; vide si ce n'est pas un formulaire.
+    form: Arc<OnceLock<Form>>,
 }
 
 impl Document {
     pub fn open(
         path: PathBuf,
         password: &str,
-        notify: impl Fn() + Send + 'static,
+        notify: impl Fn() + Clone + Send + 'static,
     ) -> Result<Self, OpenError> {
         let bytes = Arc::new(std::fs::read(&path).map_err(|e| OpenError::Invalid(e.to_string()))?);
         let pdf = load(bytes.clone(), password)?;
@@ -54,8 +59,26 @@ impl Document {
                 "le document ne contient aucune page".into(),
             ));
         }
+        let form = Arc::new(OnceLock::new());
+        if has_form(&pdf) {
+            let (form, bytes, pages) = (form.clone(), bytes.clone(), pages.clone());
+            let (password, notify) = (password.to_owned(), notify.clone());
+            std::thread::spawn(move || {
+                let read = catch_unwind(AssertUnwindSafe(|| {
+                    let doc = export::parse(&bytes, &password).ok()?;
+                    Some(Form::read(&doc, &pages))
+                }));
+                if let Ok(Some(found)) = read
+                    && !found.fields.is_empty()
+                {
+                    let _ = form.set(found);
+                    notify();
+                }
+            });
+        }
         Ok(Self {
             path,
+            form,
             digitally_signed: bytes.windows(10).any(|w| w == b"/ByteRange"),
             bytes,
             password: password.to_owned(),
@@ -63,6 +86,16 @@ impl Document {
             renderer: Renderer::spawn(pdf, notify),
         })
     }
+
+    pub fn form(&self) -> Option<&Form> {
+        self.form.get()
+    }
+}
+
+fn has_form(pdf: &Pdf) -> bool {
+    let xref = pdf.xref();
+    xref.get::<Dict<'_>>(xref.root_id())
+        .is_some_and(|root| root.contains_key(b"AcroForm"))
 }
 
 pub fn load(bytes: Arc<Vec<u8>>, password: &str) -> Result<Pdf, OpenError> {
@@ -112,7 +145,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    fn spawn(pdf: Pdf, notify: impl Fn() + Send + 'static) -> Self {
+    pub fn spawn(pdf: Pdf, notify: impl Fn() + Send + 'static) -> Self {
         let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let worker = shared.clone();
         std::thread::spawn(move || {
