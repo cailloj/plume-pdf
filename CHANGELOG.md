@@ -1,5 +1,12 @@
 # Historique des versions
 
+## Non publié
+
+- **Remplissage des formulaires** : cliquez dans un champ bleuté pour écrire,
+  cocher ou choisir dans une liste ; Tab passe au champ de texte suivant. Les
+  valeurs sont enregistrées dans les champs du PDF, donc relues par les autres
+  logiciels, et sont prises en compte à l'impression.
+
 ## 0.5.0
 
 - L'application s'appelle désormais **Plume PDF**, nom réservé sur le

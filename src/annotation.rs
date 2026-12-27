@@ -275,7 +275,14 @@ impl Fonts {
         [width, lines * self.line_height(font, size)]
     }
 
-    fn outline(&self, text: &str, font: FontKind, size: f32) -> BezPath {
+    /// Largeur exacte d'une ligne en police courante.
+    pub fn width(&self, line: &str, size: f32) -> f32 {
+        let face = self.face(FontKind::Sans);
+        let units: f32 = line.chars().map(|c| advance(&face, c)).sum();
+        units * size / face.units_per_em() as f32
+    }
+
+    pub fn outline(&self, text: &str, font: FontKind, size: f32) -> BezPath {
         let face = self.face(font);
         let scale = size / face.units_per_em() as f32;
         let mut pen = Pen {

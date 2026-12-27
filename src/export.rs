@@ -6,6 +6,7 @@
 
 use crate::annotation::{FontKind, Fonts, Item, Kind, Picture};
 use crate::document::PageInfo;
+use crate::form::{self, Form, Values};
 use hayro::kurbo::{BezPath, PathEl, Point};
 use lopdf::{
     Dictionary, Document, IncrementalDocument, LoadOptions, Object, ObjectId, Stream, dictionary,
@@ -14,25 +15,35 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-fn error(e: impl std::fmt::Display) -> String {
+pub fn error(e: impl std::fmt::Display) -> String {
     format!("écriture du PDF impossible : {e}")
+}
+
+/// Lit la structure du PDF, déchiffrée au besoin.
+pub fn parse(data: &[u8], password: &str) -> Result<Document, String> {
+    let options = if password.is_empty() {
+        LoadOptions::default()
+    } else {
+        LoadOptions::with_password(password)
+    };
+    Document::load_mem_with_options(data, options).map_err(error)
+}
+
+/// Ce que l'utilisateur a ajouté au document.
+pub struct Edits<'a> {
+    pub items: &'a [Item],
+    pub form: Option<&'a Form>,
+    pub values: &'a Values,
 }
 
 pub fn export(
     bytes: &[u8],
     password: &str,
     pages: &[PageInfo],
-    items: &[Item],
+    edits: &Edits,
     fonts: &Fonts,
 ) -> Result<Vec<u8>, String> {
-    let read = |data: &[u8]| {
-        let options = if password.is_empty() {
-            LoadOptions::default()
-        } else {
-            LoadOptions::with_password(password)
-        };
-        Document::load_mem_with_options(data, options).map_err(error)
-    };
+    let read = |data: &[u8]| parse(data, password);
     let mut bytes = bytes.to_vec();
     let mut previous = read(&bytes)?;
     if previous.xref_start == 0 && !previous.was_encrypted() {
@@ -48,11 +59,14 @@ pub fn export(
     }
 
     let mut by_page: BTreeMap<usize, Vec<&Item>> = BTreeMap::new();
-    for item in items {
+    for item in edits.items {
         by_page.entry(item.page).or_default().push(item);
     }
 
     let mut doc = IncrementalDocument::create_from(bytes, previous);
+    if let Some(form) = edits.form {
+        form::write(&mut doc, form, edits.values, fonts)?;
+    }
     for (page, items) in by_page {
         let id = page_ids[page];
         let form = build_form(&mut doc.new_document, &pages[page], &items, fonts);
@@ -98,7 +112,7 @@ pub fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
         })
 }
 
-fn add_stream(doc: &mut Document, dict: Dictionary, data: Vec<u8>) -> ObjectId {
+pub fn add_stream(doc: &mut Document, dict: Dictionary, data: Vec<u8>) -> ObjectId {
     let mut stream = Stream::new(dict, data);
     let _ = stream.compress();
     doc.add_object(stream)
@@ -179,7 +193,7 @@ fn build_form(doc: &mut Document, page: &PageInfo, items: &[&Item], fonts: &Font
     add_stream(doc, form, ops.into_bytes())
 }
 
-fn write_path(ops: &mut String, path: &BezPath) {
+pub fn write_path(ops: &mut String, path: &BezPath) {
     let mut last = Point::ZERO;
     for element in path.elements() {
         let _ = match *element {
@@ -240,7 +254,7 @@ fn add_picture(doc: &mut Document, picture: &Picture) -> ObjectId {
 
 /// Encode en WinAnsi, ou `None` si un caractère n'y existe pas
 /// (le texte est alors tracé sous forme de contours).
-fn win_ansi(text: &str) -> Option<Vec<u8>> {
+pub fn win_ansi(text: &str) -> Option<Vec<u8>> {
     const HIGH: &str = "€\u{0}‚ƒ„…†‡ˆ‰Š‹Œ\u{0}Ž\u{0}\u{0}‘’“”•–—˜™š›œ\u{0}žŸ";
     text.chars()
         .map(|c| match c {
@@ -262,6 +276,22 @@ mod tests {
     use std::sync::Arc;
 
     type Bitmap = ([usize; 2], Vec<u8>);
+
+    /// Enregistrement d'éléments seuls, sans formulaire.
+    fn export(
+        bytes: &[u8],
+        password: &str,
+        pages: &[PageInfo],
+        items: &[Item],
+        fonts: &Fonts,
+    ) -> Result<Vec<u8>, String> {
+        let edits = Edits {
+            items,
+            form: None,
+            values: &Values::new(),
+        };
+        super::export(bytes, password, pages, &edits, fonts)
+    }
 
     /// PDF de deux pages ; ressources héritées et contenu laissant le repère modifié.
     fn sample(rotate: i64, modern: bool) -> Vec<u8> {

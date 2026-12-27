@@ -7,11 +7,13 @@ Lecteur PDF léger écrit en Rust : un seul exécutable, sans DLL ni connexion I
 - Lecture en défilement continu, zoom, saut de page, PDF protégés par mot de passe.
 - **Recherche** dans le document (sans tenir compte des majuscules ni des accents),
   **sélection et copie** du texte.
+- **Formulaires** : champs de texte, cases à cocher, boutons et listes se remplissent sur la
+  page ; les valeurs sont écrites dans les vrais champs du PDF.
 - **Signer** : signature dessinée, tapée au clavier ou importée (photo ou scan, fond blanc retiré).
 - **Date** du jour en trois formats, **texte** libre ou mentions (« Lu et approuvé »…), **coches** et **croix**.
 - Déplacement, redimensionnement, couleur, copie sur toutes les pages (paraphe), annuler / rétablir.
 - **Impression** avec la boîte de dialogue de Windows, ajouts non enregistrés compris.
-- L'enregistrement propose un nouveau fichier `…-signé.pdf` ; le contenu d'origine est conservé à l'identique.
+- L'enregistrement propose un nouveau fichier (`…-signé.pdf` ou `…-rempli.pdf`) ; le contenu d'origine est conservé à l'identique.
 
 La signature est **visuelle** (comme une signature manuscrite scannée). Ce n'est pas une
 signature électronique avec certificat.
@@ -72,6 +74,7 @@ Un essai réel d'impression vers « Microsoft Print to PDF » existe aussi, à l
 | Page préc. / suiv., Début, Fin | Changer de page |
 | Flèches | Déplacer finement l'élément sélectionné, ou défiler |
 | Suppr | Supprimer l'élément sélectionné |
+| Tab / Maj+Tab | Champ de texte suivant / précédent (formulaire) |
 | Échap | Abandonner l'outil ou la sélection |
 
 ## Organisation du code
@@ -83,6 +86,7 @@ Un essai réel d'impression vers « Microsoft Print to PDF » existe aussi, à l
 | `src/annotation.rs` | Éléments ajoutés et leurs tracés |
 | `src/history.rs` | Annuler / rétablir |
 | `src/text.rs` | Texte des pages : recherche et sélection |
+| `src/form.rs` | Champs de formulaire : lecture et écriture des valeurs |
 | `src/signature.rs` | Création et mémorisation de la signature |
 | `src/export.rs` | Écriture dans le PDF |
 | `src/print.rs` | Impression (Windows) |
@@ -91,7 +95,8 @@ Un essai réel d'impression vers « Microsoft Print to PDF » existe aussi, à l
 
 - La sélection de texte se fait sur une seule page à la fois.
 - Une page numérisée sans reconnaissance de caractères (OCR) n'a pas de texte à chercher.
-- Pas de remplissage des champs de formulaire : on écrit par-dessus, comme sur papier.
+- Formulaires : les calculs automatiques ne sont pas exécutés (total à saisir soi-même) ; les listes
+  à choix multiples, les mots de passe et les formulaires purement XFA ne se remplissent pas.
 - Les pages sont imprimées en images à 300 points par pouce au plus.
 - La signature mémorisée est dans `%APPDATA%\LecteurPDF`, non chiffrée : toute
   personne ayant accès à votre session Windows peut la copier. Décochez

@@ -1,8 +1,9 @@
 //! Interface : barre d'outils, pages défilantes, pose et modification des éléments.
 
 use crate::annotation::{FontKind, Fonts, Item, Kind, check_mark, cross_mark};
-use crate::document::{Document, OpenError};
+use crate::document::{Document, OpenError, Renderer};
 use crate::export;
+use crate::form::{self, Form, Value, Values};
 use crate::history::History;
 use crate::signature::{BLACK, BLUE, Dialog, Outcome, Signature};
 use crate::text::{self, Box2, Match};
@@ -12,8 +13,9 @@ use eframe::egui::{
     self, Align2, Color32, CursorIcon, Id, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Sense,
     Stroke, StrokeKind, TextureHandle, Vec2,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -127,11 +129,31 @@ struct ItemTexture {
     texture: TextureHandle,
 }
 
+/// Aperçu des pages avec les valeurs saisies dans le formulaire. Il est refait
+/// en arrière-plan : d'ici là, le texte saisi est peint par-dessus la page.
+#[derive(Default)]
+struct Preview {
+    /// Valeurs visibles sur les pages, et celles d'avant le dernier changement.
+    applied: Values,
+    previous: Values,
+    /// Pages dont l'image date d'avant le dernier changement.
+    stale: HashSet<usize>,
+    job: Option<Receiver<(Values, Option<Renderer>)>>,
+}
+
 pub struct App {
-    fonts: Fonts,
+    fonts: Arc<Fonts>,
     doc: Option<Document>,
     items: Vec<Item>,
-    history: History<Vec<Item>>,
+    history: History<(Vec<Item>, Values)>,
+    /// Valeurs saisies dans les champs du formulaire.
+    values: Values,
+    preview: Preview,
+    /// Champ de texte en cours de saisie : champ et emplacement.
+    active: Option<(usize, usize)>,
+    focus_field: bool,
+    /// Zone à rendre visible une fois la page dessinée.
+    show_area: Option<(usize, Box2)>,
     selected: Option<u64>,
     next_id: u64,
     tool: Tool,
@@ -166,16 +188,20 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, file: Option<PathBuf>) -> Self {
+    pub fn new(ctx: &egui::Context, file: Option<PathBuf>) -> Self {
         // Ctrl + et Ctrl - agrandissent le document, pas l'interface.
-        cc.egui_ctx
-            .options_mut(|options| options.zoom_with_keyboard = false);
-        theme::install(&cc.egui_ctx);
+        ctx.options_mut(|options| options.zoom_with_keyboard = false);
+        theme::install(ctx);
         let mut app = Self {
-            fonts: Fonts::load(),
+            fonts: Arc::new(Fonts::load()),
             doc: None,
             items: Vec::new(),
             history: History::default(),
+            values: Values::new(),
+            preview: Preview::default(),
+            active: None,
+            focus_field: false,
+            show_area: None,
             selected: None,
             next_id: 1,
             tool: Tool::Select,
@@ -207,7 +233,7 @@ impl App {
             selection: None,
         };
         if let Some(file) = file {
-            app.open(&cc.egui_ctx, file, "");
+            app.open(ctx, file, "");
         }
         app
     }
@@ -245,6 +271,10 @@ impl App {
                 self.doc = Some(doc);
                 self.items.clear();
                 self.history = History::default();
+                self.values.clear();
+                self.preview = Preview::default();
+                self.active = None;
+                self.show_area = None;
                 self.selected = None;
                 self.tool = Tool::Select;
                 self.dirty = false;
@@ -304,7 +334,12 @@ impl App {
             .filter(|item| !is_blank(item))
             .cloned()
             .collect();
-        export::export(&doc.bytes, &doc.password, &doc.pages, &items, &self.fonts)
+        let edits = export::Edits {
+            items: &items,
+            form: doc.form(),
+            values: &self.values,
+        };
+        export::export(&doc.bytes, &doc.password, &doc.pages, &edits, &self.fonts)
     }
 
     /// Imprime le document tel qu'affiché, ajouts non enregistrés compris.
@@ -315,7 +350,7 @@ impl App {
             self.info("Une impression est déjà en cours.");
             return;
         }
-        let bytes = if self.items.is_empty() {
+        let bytes = if self.items.is_empty() && self.values.is_empty() {
             Ok(doc.bytes.clone())
         } else {
             self.signed_bytes(doc).map(Arc::new)
@@ -361,12 +396,17 @@ impl App {
     /// Renvoie `true` si le fichier a été écrit.
     fn save(&mut self, ask: bool) -> bool {
         let Some(doc) = &self.doc else { return false };
+        let suffix = if self.items.is_empty() && !self.values.is_empty() {
+            "rempli"
+        } else {
+            "signé"
+        };
         let target = self.saved_path.clone().filter(|_| !ask).or_else(|| {
             let stem = doc.path.file_stem().unwrap_or_default().to_string_lossy();
             rfd::FileDialog::new()
                 .add_filter("Documents PDF", &["pdf"])
                 .set_directory(doc.path.parent().unwrap_or(Path::new(".")))
-                .set_file_name(format!("{stem}-signé.pdf"))
+                .set_file_name(format!("{stem}-{suffix}.pdf"))
                 .save_file()
         });
         let Some(target) = target else { return false };
@@ -392,12 +432,38 @@ impl App {
     /// À appeler avec l'état précédent une fois la modification faite.
     /// Les changements rapprochés d'un même élément forment une seule étape.
     fn record(&mut self, before: Vec<Item>, merge: Option<u64>) {
+        let before = (before, self.values.clone());
         self.history.record(before, merge, Instant::now());
         self.dirty = true;
     }
 
+    /// Change la valeur d'un champ du formulaire.
+    fn set_value(&mut self, form: &Form, field: usize, value: Value) {
+        let before = self.values.clone();
+        // Revenir à la valeur d'origine, c'est ne plus rien changer.
+        if form.fields[field].value == value {
+            self.values.remove(&field);
+        } else {
+            self.values.insert(field, value);
+        }
+        if self.values != before {
+            // Numéros pris par la fin, pour ne pas croiser ceux des éléments.
+            let merge = Some(u64::MAX - field as u64);
+            let before = (self.items.clone(), before);
+            self.history.record(before, merge, Instant::now());
+            self.dirty = true;
+        }
+    }
+
     fn step(&mut self, backwards: bool) {
-        if self.history.step(&mut self.items, backwards) {
+        let mut state = (
+            std::mem::take(&mut self.items),
+            std::mem::take(&mut self.values),
+        );
+        let changed = self.history.step(&mut state, backwards);
+        (self.items, self.values) = state;
+        if changed {
+            self.active = None;
             self.dirty = true;
             if self.selected_index().is_none() {
                 self.selected = None;
@@ -1087,11 +1153,15 @@ impl App {
 
     fn pages(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let Some(doc) = self.doc.take() else { return };
+        let Some(mut doc) = self.doc.take() else {
+            return;
+        };
+        self.refresh_preview(&ctx, &mut doc);
         for page in doc.renderer.take_done() {
             let image = egui::ColorImage::from_rgba_premultiplied(page.size, &page.rgba);
             let texture = ctx.load_texture("page", image, egui::TextureOptions::LINEAR);
             self.page_textures.insert(page.page, (page.scale, texture));
+            self.preview.stale.remove(&page.page);
         }
 
         self.view = ui.available_rect_before_wrap();
@@ -1149,7 +1219,10 @@ impl App {
             doc.renderer.request(
                 wanted
                     .into_iter()
-                    .filter(|page| self.page_textures.get(page).is_none_or(|t| t.0 != scale))
+                    .filter(|page| {
+                        self.preview.stale.contains(page)
+                            || self.page_textures.get(page).is_none_or(|t| t.0 != scale)
+                    })
                     .map(|page| (page, scale))
                     .collect(),
             );
@@ -1177,11 +1250,14 @@ impl App {
                 }
                 self.paint_highlights(ui, page, rect);
                 let size = [info.width, info.height];
-                self.page_items(ui, page, rect, size, scale);
+                self.page_items(ui, doc.form(), page, rect, size, scale);
             }
         });
         self.offset = output.state.clamped_offset();
         self.doc = Some(doc);
+        if let Some((page, area)) = self.show_area.take() {
+            self.reveal(page, area);
+        }
     }
 
     /// Résultats de recherche et texte sélectionné.
@@ -1228,6 +1304,7 @@ impl App {
     fn page_items(
         &mut self,
         ui: &mut egui::Ui,
+        form: Option<&Form>,
         page: usize,
         rect: Rect,
         size: [f32; 2],
@@ -1269,6 +1346,9 @@ impl App {
             {
                 sel.head = index;
             }
+        }
+        if let Some(form) = form {
+            self.form_fields(ui, form, page, rect);
         }
 
         for index in 0..self.items.len() {
@@ -1359,6 +1439,283 @@ impl App {
                 if background.clicked() {
                     self.place(item);
                 }
+            }
+        }
+    }
+
+    /// Refait l'aperçu quand les valeurs du formulaire ont changé, sauf pendant
+    /// la saisie d'un texte.
+    fn refresh_preview(&mut self, ctx: &egui::Context, doc: &mut Document) {
+        if let Some(job) = &self.preview.job {
+            match job.try_recv() {
+                Ok((values, renderer)) => {
+                    self.preview.job = None;
+                    self.preview.previous = std::mem::replace(&mut self.preview.applied, values);
+                    match renderer {
+                        Some(renderer) => {
+                            doc.renderer = renderer;
+                            self.preview.stale = (0..doc.pages.len()).collect();
+                        }
+                        None => self.fail("L'aperçu du formulaire n'a pas pu être mis à jour."),
+                    }
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    // Le calcul a échoué : on ne le relance pas en boucle.
+                    self.preview.job = None;
+                    self.preview.applied = self.values.clone();
+                }
+            }
+        }
+        if self.active.is_some() || self.preview.applied == self.values {
+            return;
+        }
+        let Some(form) = doc.form().cloned() else {
+            return;
+        };
+        let (sender, receiver) = channel();
+        self.preview.job = Some(receiver);
+        let (bytes, password) = (doc.bytes.clone(), doc.password.clone());
+        let (pages, values) = (doc.pages.clone(), self.values.clone());
+        let (fonts, ctx) = (self.fonts.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let edits = export::Edits {
+                items: &[],
+                form: Some(&form),
+                values: &values,
+            };
+            let repaint = ctx.clone();
+            let renderer = export::export(&bytes, &password, &pages, &edits, &fonts)
+                .ok()
+                .and_then(|data| crate::document::load(Arc::new(data), &password).ok())
+                .map(|pdf| Renderer::spawn(pdf, move || repaint.request_repaint()));
+            let _ = sender.send((values, renderer));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Champs du formulaire : repérés par une teinte, remplis d'un clic.
+    fn form_fields(&mut self, ui: &mut egui::Ui, form: &Form, page: usize, rect: Rect) {
+        let placing = self.tool != Tool::Select;
+        if placing {
+            self.active = None;
+        }
+        for (f, field) in form.fields.iter().enumerate() {
+            for (w, widget) in field.widgets.iter().enumerate() {
+                if widget.page != page {
+                    continue;
+                }
+                let [left, top, right, bottom] = widget.rect.map(|v| v * self.zoom);
+                let area = Rect::from_min_max(
+                    rect.min + Vec2::new(left, top),
+                    rect.min + Vec2::new(right, bottom),
+                );
+                if !ui.is_rect_visible(area) {
+                    continue;
+                }
+                let value = form.value(&self.values, f).clone();
+                let button = matches!(field.kind, form::Kind::Button { .. });
+                let editing = self.active == Some((f, w)) && !placing;
+                let preview = &self.preview;
+                let late = self.values.get(&f) != preview.applied.get(&f)
+                    || (preview.stale.contains(&page)
+                        && preview.previous.get(&f) != preview.applied.get(&f));
+                if !button && (late || editing || widget.undrawn) {
+                    self.paint_value(ui, field, widget, &value, area, editing);
+                }
+                if editing {
+                    self.edit_field(ui, form, (f, w), area);
+                    continue;
+                }
+                ui.painter().rect_filled(
+                    area,
+                    1.0,
+                    Color32::from_rgba_unmultiplied(40, 120, 230, 26),
+                );
+                if placing {
+                    continue;
+                }
+                let id = Id::unique(("champ", f, w));
+                let mut response = ui.interact(area, id, Sense::click());
+                if response.hovered() {
+                    let text = matches!(field.kind, form::Kind::Text { .. });
+                    ui.ctx().set_cursor_icon(if text {
+                        CursorIcon::Text
+                    } else {
+                        CursorIcon::PointingHand
+                    });
+                    let accent = theme::palette(ui.ctx()).accent;
+                    ui.painter().rect_stroke(
+                        area,
+                        1.0,
+                        Stroke::new(1.0, accent),
+                        StrokeKind::Outside,
+                    );
+                }
+                if !field.label.is_empty() {
+                    response = response.on_hover_text(&field.label);
+                }
+                if response.clicked() {
+                    self.selected = None;
+                    self.selection = None;
+                }
+                match &field.kind {
+                    form::Kind::Text { .. } => {
+                        if response.clicked() {
+                            self.active = Some((f, w));
+                            self.focus_field = true;
+                        }
+                    }
+                    form::Kind::Button { .. } => {
+                        if response.clicked()
+                            && let Some(value) = field.toggled(&value, w)
+                        {
+                            self.set_value(form, f, value);
+                        }
+                    }
+                    form::Kind::Choice {
+                        options, editable, ..
+                    } => {
+                        let chosen = egui::Popup::menu(&response)
+                            .width(area.width().max(120.0))
+                            .show(|ui| choices(ui, options, *editable, &value))
+                            .and_then(|shown| shown.inner);
+                        match chosen {
+                            Some(Choice::Option(export)) => {
+                                self.set_value(form, f, Value::Text(export));
+                            }
+                            Some(Choice::Other) => {
+                                self.active = Some((f, w));
+                                self.focus_field = true;
+                            }
+                            None => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Peint la valeur d'un champ que l'image de la page ne montre pas encore.
+    fn paint_value(
+        &self,
+        ui: &egui::Ui,
+        field: &form::Field,
+        widget: &form::Widget,
+        value: &Value,
+        area: Rect,
+        editing: bool,
+    ) {
+        let style = &widget.style;
+        let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(area));
+        let background = style.background.map_or(Color32::WHITE, color32);
+        let inside = area.shrink((style.padding() - 2.0) * self.zoom);
+        painter.rect_filled(inside, 0.0, background);
+        if editing {
+            return;
+        }
+        let layout = style.layout(&field.shown(value), &field.kind, &self.fonts);
+        let font = egui::FontId::proportional(layout.size * self.zoom);
+        for (x, baseline, line) in layout.lines {
+            let galley = painter.layout_no_wrap(line, font.clone(), color32(style.color));
+            let ascent = galley.rows.first().map_or(0.0, |row| {
+                row.glyphs.first().map_or(0.0, |glyph| glyph.pos.y)
+            });
+            let at = area.min + Vec2::new(x, baseline) * self.zoom - Vec2::new(0.0, ascent);
+            painter.galley(at, galley, Color32::BLACK);
+        }
+    }
+
+    /// Saisie dans le champ actif ; Tab passe au champ de texte suivant.
+    fn edit_field(&mut self, ui: &mut egui::Ui, form: &Form, (f, w): (usize, usize), area: Rect) {
+        let field = &form.fields[f];
+        let style = &field.widgets[w].style;
+        let value = form.value(&self.values, f).clone();
+        let mut text = field.shown(&value);
+        let layout = style.layout(&text, &field.kind, &self.fonts);
+        let (multiline, max) = match field.kind {
+            form::Kind::Text { multiline, max, .. } => (multiline, max),
+            _ => (false, None),
+        };
+
+        let backwards = ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab));
+        let forwards = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab));
+
+        let id = Id::unique(("saisie", f, w));
+        let padding = Vec2::splat(style.padding() * self.zoom);
+        let inside = Rect::from_min_max(area.min + padding, area.max - padding);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(if multiline {
+            inside
+        } else {
+            // Une ligne plus haute que son champ doit rester centrée.
+            inside.expand2(Vec2::new(0.0, padding.y))
+        }));
+        child.set_clip_rect(ui.clip_rect().intersect(area));
+        let color = color32(style.color);
+        child.visuals_mut().text_cursor.stroke.color = color;
+        let mut edit = if multiline {
+            egui::TextEdit::multiline(&mut text)
+        } else {
+            egui::TextEdit::singleline(&mut text)
+        }
+        .id(id)
+        .frame(egui::Frame::NONE)
+        .font(egui::FontId::proportional(layout.size * self.zoom))
+        .text_color(color)
+        .align(egui::Align2([
+            match style.align {
+                1 => egui::Align::Center,
+                2 => egui::Align::Max,
+                _ => egui::Align::Min,
+            },
+            if multiline {
+                egui::Align::Min
+            } else {
+                egui::Align::Center
+            },
+        ]))
+        .desired_width(f32::INFINITY)
+        // Sinon Tab changerait de bouton au lieu de changer de champ.
+        .lock_focus(true);
+        if let Some(max) = max {
+            edit = edit.char_limit(max);
+        }
+        let size = child.available_size();
+        let response = child.add_sized(size, edit);
+        let accent = theme::palette(ui.ctx()).accent;
+        ui.painter()
+            .rect_stroke(area, 1.0, Stroke::new(1.5, accent), StrokeKind::Outside);
+        if std::mem::take(&mut self.focus_field) {
+            response.request_focus();
+            // Tout sélectionner : retaper remplace l'ancienne valeur.
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            let end = egui::text::CCursor::new(text.chars().count());
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::default(), end);
+            state.cursor.set_char_range(Some(all));
+            state.store(ui.ctx(), id);
+        } else if response.lost_focus() || !response.has_focus() {
+            self.active = None;
+        }
+        if response.changed() {
+            self.set_value(form, f, Value::Text(text));
+        }
+
+        if backwards || forwards {
+            let fields: Vec<(usize, usize)> = form
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, field)| matches!(field.kind, form::Kind::Text { .. }))
+                .flat_map(|(f, field)| (0..field.widgets.len()).map(move |w| (f, w)))
+                .collect();
+            if let Some(i) = fields.iter().position(|at| *at == (f, w)) {
+                let step = if backwards { fields.len() - 1 } else { 1 };
+                let next = fields[(i + step) % fields.len()];
+                let widget = &form.fields[next.0].widgets[next.1];
+                self.active = Some(next);
+                self.focus_field = true;
+                self.show_area = Some((widget.page, widget.rect));
+                ui.ctx().request_repaint();
             }
         }
     }
@@ -1583,6 +1940,13 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl App {
+    /// Une image de l'interface.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if ctx.input(|i| i.viewport().close_requested()) && self.dirty && !self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1643,8 +2007,12 @@ impl eframe::App for App {
                     } else {
                         ui.horizontal(|ui| {
                             ui.set_min_height(PROPERTIES_HEIGHT);
+                            let form = self.doc.as_ref().is_some_and(|doc| doc.form().is_some());
                             let hint = if self.selection.is_some() {
                                 "Texte sélectionné : Ctrl+C pour le copier, Ctrl+F pour le rechercher."
+                            } else if self.tool == Tool::Select && form {
+                                "Formulaire : cliquez dans un champ bleuté pour le remplir, Tab \
+                                 pour passer au suivant."
                             } else if self.tool == Tool::Select {
                                 "Cliquez sur un élément ajouté pour le modifier, ou glissez sur le \
                                  texte pour le sélectionner."
@@ -1853,6 +2221,50 @@ fn paint_icon(ui: &egui::Ui, button: &egui::Response, icon: Icon, color: Color32
     }
 }
 
+fn color32(color: [f32; 3]) -> Color32 {
+    let [r, g, b] = color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    Color32::from_rgb(r, g, b)
+}
+
+/// Décision prise dans la liste d'un champ à choix.
+enum Choice {
+    Option(String),
+    /// Taper une valeur absente de la liste.
+    Other,
+}
+
+fn choices(
+    ui: &mut egui::Ui,
+    options: &[(String, String)],
+    editable: bool,
+    value: &Value,
+) -> Option<Choice> {
+    let mut chosen = None;
+    egui::ScrollArea::vertical()
+        .max_height(260.0)
+        .show(ui, |ui| {
+            for (export, label) in options {
+                let current = *value == Value::Text(export.clone());
+                // Une option vide sert à effacer le choix.
+                let label = if label.trim().is_empty() {
+                    "–"
+                } else {
+                    label
+                };
+                if ui.selectable_label(current, label).clicked() {
+                    chosen = Some(Choice::Option(export.clone()));
+                }
+            }
+        });
+    if editable {
+        ui.separator();
+        if ui.button("Autre…").clicked() {
+            chosen = Some(Choice::Other);
+        }
+    }
+    chosen
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
@@ -1897,5 +2309,146 @@ mod tests {
         item.size = [400.0, 20.0];
         keep_inside(&mut item, [300.0, 200.0]);
         assert_eq!(item.pos, [0.0, 180.0]);
+    }
+
+    /// Interface pilotée sans fenêtre.
+    struct Robot {
+        ctx: egui::Context,
+        app: App,
+        time: f64,
+    }
+
+    impl Robot {
+        fn open(path: PathBuf) -> Self {
+            let ctx = egui::Context::default();
+            let app = App::new(&ctx, Some(path));
+            let mut robot = Self {
+                ctx,
+                app,
+                time: 0.0,
+            };
+            robot.until(|app| app.doc.as_ref().is_some_and(|doc| doc.form().is_some()));
+            robot.app.fit_width = false;
+            robot.app.zoom = 1.5;
+            robot.frame(vec![]);
+            robot
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 800.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let output = self.ctx.run_ui(input, |ui| self.app.draw(ui));
+            output.drop_without_applying_deltas();
+        }
+
+        fn until(&mut self, done: impl Fn(&App) -> bool) {
+            let start = Instant::now();
+            while !done(&self.app) {
+                assert!(start.elapsed().as_secs() < 20, "attente trop longue");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                self.frame(vec![]);
+            }
+        }
+
+        fn click(&mut self, at: Pos2) {
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                self.frame(vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+            self.frame(vec![]);
+        }
+
+        fn write(&mut self, text: &str) {
+            self.frame(vec![egui::Event::Text(text.into())]);
+        }
+
+        fn key(&mut self, key: Key) {
+            for pressed in [true, false] {
+                self.frame(vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+        }
+
+        fn area(&self, field: usize, widget: usize) -> Rect {
+            let app = &self.app;
+            let doc = app.doc.as_ref().unwrap();
+            let page = &doc.pages[0];
+            let width = (page.width * app.zoom + 2.0 * GAP).max(app.view.width());
+            let left = ((width - page.width * app.zoom) / 2.0).round();
+            let origin = app.view.min + Vec2::new(left, app.page_tops()[0]) - app.offset;
+            let b = doc.form().unwrap().fields[field].widgets[widget].rect;
+            Rect::from_min_max(
+                origin + Vec2::new(b[0], b[1]) * app.zoom,
+                origin + Vec2::new(b[2], b[3]) * app.zoom,
+            )
+        }
+
+        fn value(&self, field: usize) -> Option<&Value> {
+            self.app.values.get(&field)
+        }
+    }
+
+    #[test]
+    fn un_formulaire_se_remplit_a_la_souris_et_au_clavier() {
+        let path = std::env::temp_dir().join(format!("plume-pdf-{}.pdf", std::process::id()));
+        std::fs::write(&path, crate::form::tests::sample(0)).unwrap();
+        let mut robot = Robot::open(path.clone());
+        let _ = std::fs::remove_file(&path);
+        let text = |v: &str| Value::Text(v.into());
+        let state = |v: &str| Value::State(v.into());
+
+        // Le texte tapé remplace l'ancienne valeur, puis Tab change de champ.
+        robot.click(robot.area(0, 0).center());
+        robot.write("Dupont");
+        assert_eq!(robot.value(0), Some(&text("Dupont")));
+        robot.key(Key::Tab);
+        assert_eq!(robot.app.active, Some((1, 0)));
+        robot.write("Lyon");
+        assert_eq!(robot.value(1), Some(&text("Lyon")));
+        assert_eq!(robot.value(0), Some(&text("Dupont")));
+
+        // Cocher termine la saisie ; un second clic décoche.
+        robot.click(robot.area(2, 0).center());
+        assert_eq!(robot.value(2), Some(&state("Oui")));
+        assert_eq!(robot.app.active, None);
+        robot.click(robot.area(2, 0).center());
+        assert_eq!(robot.value(2), None);
+        robot.click(robot.area(5, 1).center());
+        assert_eq!(robot.value(5), Some(&state("1")));
+
+        // La liste s'ouvre sous le champ.
+        let country = robot.area(3, 0);
+        robot.click(country.center());
+        robot.click(country.left_bottom() + Vec2::new(25.0, 20.0));
+        assert_eq!(robot.value(3), Some(&text("FR")));
+
+        // L'image de la page finit par montrer toutes les valeurs.
+        robot.until(|app| app.preview.applied == app.values && !app.preview.stale.contains(&0));
+
+        let doc = robot.app.doc.as_ref().unwrap();
+        let saved = crate::form::tests::read(&robot.app.signed_bytes(doc).unwrap());
+        assert_eq!(saved.fields[0].value, text("Dupont"));
+        assert_eq!(saved.fields[3].value, text("FR"));
+
+        robot.app.step(true);
+        assert_eq!(robot.value(3), None);
+        assert_eq!(robot.value(5), Some(&state("1")));
+        robot.app.step(false);
+        assert_eq!(robot.value(3), Some(&text("FR")));
     }
 }
